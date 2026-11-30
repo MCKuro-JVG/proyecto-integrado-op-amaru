@@ -2,7 +2,7 @@ from django.urls import path,include
 from rest_framework.routers import DefaultRouter
 from . import agenda, api, catalog_requests, membership, pickup, purchases, registration, unions
 from .attention import attention_qr
-from . import commercial, organization_qr
+from . import commercial, organization_qr, session_context
 router=DefaultRouter()
 for prefix,view in [('clients',api.Clients),('prescriptions',api.Prescriptions),('products',api.Products),
     ('catalog-management',api.CatalogManagement),('quotes',api.Quotes),('orders',api.Orders),('warranties',api.Warranties),('inquiries',api.Inquiries),
@@ -12,7 +12,7 @@ for prefix, view in [('benefits',commercial.Benefits),('stock',commercial.Stocks
                      ('brands',commercial.Brands),('product-models',commercial.Models),('stock-categories',commercial.Categories),
                      ('suppliers',commercial.Suppliers),('variants',commercial.Variants)]:
     router.register(prefix,view,basename=prefix)
-urlpatterns=[path('staff-summary/', api.staff_summary), path('clients/<int:pk>/visit/', api.client_visit),
+urlpatterns=[path('session-context/', session_context.probe), path('staff-summary/', api.staff_summary), path('clients/<int:pk>/visit/', api.client_visit),
     path('membership/validate-code/', membership.validate_code),
     path('membership/register-worker/', organization_qr.register_manual_worker), path('public-attention/', api.public_attention),
     path('agenda/hours/', agenda.weekly_hours),

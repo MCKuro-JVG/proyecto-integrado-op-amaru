@@ -3,6 +3,7 @@
 - [Módulo cliente y procedimientos de revisión](docs/MODULO_CLIENTE.md)
 - [Matriz de observaciones y pruebas](docs/SEGUIMIENTO_CLIENTE.md)
 - [Guía de colaboración y Pull Requests](CONTRIBUTING.md)
+- [Sesiones entre pestañas](docs/SESIONES.md)
 
 Aplicación académica para atención óptica. Evolución del backend `amaru/gestion` y de las interfaces HTML, CSS y JavaScript existentes; no es un proyecto independiente.
 
