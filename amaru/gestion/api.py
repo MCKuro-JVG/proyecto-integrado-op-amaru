@@ -25,6 +25,7 @@ from rest_framework.exceptions import APIException, PermissionDenied, Validation
 from .models import *
 from .serializers import *
 from .services import audit, record_consent, convert_quote, accept_receipt
+from .session_context import current_context, PUBLIC_CONTEXT
 
 logger=logging.getLogger(__name__)
 
@@ -699,10 +700,7 @@ def record_visit(request, pk, *, by_agreement):
     return Response({'detail': 'Atención registrada.', 'public_reference': row.public_reference}, status=201)
 
 
-@api_view(['GET'])
-@permission_classes([permissions.AllowAny])
-def session(request):
-    token=get_token(request)
+def session_payload(request):
     user=request.user
     client=Client.objects.select_related('agreement').filter(user=user).first() if user.is_authenticated else None
     from .membership import representative_for, verified_agreement
@@ -714,14 +712,32 @@ def session(request):
         user.is_superuser or user.has_perm('auth.view_user')
         or user.has_perm('gestion.change_siteconfiguration')
     )
-    staff = user.is_authenticated and (user.is_superuser or user.groups.filter(name__in=('Administrador', 'Vendedor', 'Taller')).exists()
+    staff_groups = set(user.groups.filter(name__in=('Administrador', 'Vendedor', 'Taller')).values_list('name', flat=True)) if user.is_authenticated else set()
+    staff = user.is_authenticated and (user.is_superuser or staff_groups
         or user.has_perm('gestion.view_client') or user.has_perm('gestion.view_transferpayment'))
     agreement = verified_agreement(client) if client and client.active else None
-    response=Response({'union': bool(union), 'mining': bool(membership), 'representative': bool(representative), 'authenticated':user.is_authenticated,'django_admin': django_admin,'username':user.get_username() if user.is_authenticated else None,
-        'staff': staff, 'display_name': (client.name if client and client.active else user.get_full_name()) if user.is_authenticated else '',
+    role = ''
+    if staff:
+        role = ('Administrador' if user.is_superuser or 'Administrador' in staff_groups else
+                'Taller' if 'Taller' in staff_groups else 'Vendedor' if 'Vendedor' in staff_groups else 'Personal')
+    elif union or representative:
+        role = 'Representante'
+    elif user.is_authenticated:
+        role = 'Trabajador asociado' if agreement else 'Cliente'
+    organization = representative.agreement if representative else agreement
+    return {'union': bool(union), 'mining': bool(membership), 'representative': bool(representative), 'authenticated':user.is_authenticated,'django_admin': django_admin,'username':user.get_username() if user.is_authenticated else None,
+        'staff': bool(staff), 'display_name': (client.name if client and client.active else user.get_full_name() or user.get_username()) if user.is_authenticated else '',
         'client_active': bool(client and client.active), 'has_benefits': bool(agreement),
         'client_id':client.pk if client and client.active else None,'permissions':sorted(user.get_all_permissions()) if user.is_authenticated else [],
-        'csrf':token,'storage':'r2' if settings.R2_ENABLED else 'local-private'})
+        'role_label': role, 'organization_name': organization.name if organization else '',
+        'context': current_context(request), 'csrf':get_token(request),
+        'storage':'r2' if settings.R2_ENABLED else 'local-private'}
+
+
+@api_view(['GET'])
+@permission_classes([permissions.AllowAny])
+def session(request):
+    response=Response(session_payload(request))
     response['Cache-Control']='no-store'
     return response
 
@@ -741,13 +757,13 @@ def sign_in(request):
         return Response({'detail': LOGIN_RETRY_MESSAGE}, status=429, headers={'Retry-After': str(retry_after)})
     if not user: return Response({'detail':'El usuario o la contraseña no son correctos. Si acabas de registrarte, espera la activación.'},status=400)
     login(request,user)
-    return Response({'detail':'Sesión iniciada.','csrf':get_token(request)})
+    return Response({'detail':'Sesión iniciada.', **session_payload(request)}, headers={'Cache-Control': 'no-store'})
 
 
 @api_view(['POST'])
 def sign_out(request):
     logout(request)
-    return Response({'detail':'Sesión cerrada.'})
+    return Response({'detail':'Sesión cerrada.', 'context': PUBLIC_CONTEXT}, headers={'Cache-Control': 'no-store'})
 
 
 @api_view(['GET','PATCH'])
