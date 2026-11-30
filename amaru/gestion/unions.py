@@ -21,6 +21,7 @@ from rest_framework.response import Response
 
 from .attention import check_submission_rate
 from .models import AccessInvitation, Agreement, AgreementRepresentative, Client, ClientRegistration, Union, UnionDocument, UnionMembership
+from .session_context import current_context
 from .services import audit
 from .validators import normalize_rut, validate_document
 
@@ -589,7 +590,7 @@ def account(request):
     set_password(request.user, form.validated_data['password'])
     update_session_auth_hash(request, request.user)
     audit(request.user, 'Contraseña institucional actualizada', representative_union(request.user))
-    return private({'detail': 'Contraseña actualizada.'})
+    return private({'detail': 'Contraseña actualizada.', 'context': current_context(request)})
 
 
 @api_view(['GET'])

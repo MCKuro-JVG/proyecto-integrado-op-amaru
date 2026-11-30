@@ -2,6 +2,12 @@
 'use strict';
 document.documentElement.dataset.amaruStarting='true';
 (() => {
+const guard=window.AmaruSession;
+if(!guard||guard.blocked){
+ delete document.documentElement.dataset.amaruStarting;
+ document.documentElement.dataset.amaruReady='true';
+ return;
+}
 const screen=document.getElementById('screen'),page=document.body.dataset.page;
 const params=new URLSearchParams(location.search);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -12,8 +18,8 @@ const endpoints={clientes:'clients',recetas:'prescriptions',cotizaciones:'quotes
 const has=p=>session.permissions.includes('gestion.'+p);
 const compactActions=new Set(['cart-remove','quote-edit','client-edit','worker-edit','agreement-edit','file','quote-detail','inquiry-detail']);
 const secondaryActions=new Set(['reload','logout','commerce-bank','commerce-cancel-order','worker-disable','union-suspend']);
-const btn=(label,action,id='')=>`<button class="button ${compactActions.has(action)?'soft compact':secondaryActions.has(action)?'soft':'primary'}" type="button" data-op="${action}" data-id="${esc(id)}">${label}</button>`;
-const link=(text,url)=>`<a class="button soft" href="${esc(url)}">${text}</a>`;
+const btn=(label,action,id='')=>`<button class="button ${compactActions.has(action)?'soft compact':secondaryActions.has(action)?'soft':'primary'}" type="button" data-op="${action}" data-id="${esc(id)}"${action==='logout'?' title="'+esc(guard.shared)+'"':''}>${label}</button>`;
+const link=(text,url)=>`<a class="button soft" href="${esc(guard.resource(url))}">${text}</a>`;
 const note=t=>`<div class="notice">${esc(t)}</div>`;
 const head=(title,description='')=>`<div class="page-heading"><div><div class="eyebrow">Ópticas Amaru</div><h1>${esc(title)}</h1>${description?'<p>'+esc(description)+'</p>':''}</div></div>`;
 const panel=(title,body)=>`<section class="panel"><div class="panel-head"><h2>${esc(title)}</h2></div><div class="panel-body">${body}</div></section>`;
@@ -26,17 +32,27 @@ const badge=s=>`<span class="badge ${s==='Entregada'?'green':'amber'}">${esc(s)}
 const table=(headers,rows)=>rows.length?`<div class="table-wrap"><table><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map((c,i)=>`<td data-label="${headers[i]}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:'<div class="empty">Todavía no hay registros</div>';
 const currency=v=>Number(v).toLocaleString('es-CL',{style:'currency',currency:'CLP',maximumFractionDigits:0});
 const date=v=>v?new Date(v.length===10?v+'T12:00:00':v).toLocaleString('es-CL'):'—';
-function message(t){const n=document.querySelector('.toast');n.hidden=false;n.textContent=t;setTimeout(()=>n.hidden=true,6000);}
+function message(t){const n=document.querySelector('.toast');if(!n)return;n.hidden=false;n.textContent=t;setTimeout(()=>n.hidden=true,6000);}
 function dialog(title,body){document.getElementById('dialog-title').textContent=title;document.getElementById('dialog-content').innerHTML=body;document.getElementById('app-dialog').showModal();}
-function close(){clearInterval(qrRefresh);qrRefresh=null;document.getElementById('app-dialog').close();}
+function close(){clearInterval(qrRefresh);qrRefresh=null;document.getElementById('app-dialog')?.close();}
+const changed=()=>new Error('Comprueba la sesión actual antes de continuar.');
+async function sessionFetch(url,options={}){
+ if(guard.blocked)throw changed();
+ const context=guard.context;
+ const response=await fetch(url,{...options,headers:guard.headers(options.headers),credentials:'same-origin'});
+ if(guard.blocked||context!==guard.context)throw changed();
+ if(response.status===409&&response.headers.get('X-Amaru-Session-Changed')==='1'){guard.stop();throw changed();}
+ return response;
+}
 async function api(path,options={}){
  const headers={'Accept':'application/json','X-CSRFToken':csrf,...options.headers};
  if(options.body&&!(options.body instanceof FormData)){headers['Content-Type']='application/json';options.body=JSON.stringify(options.body);}
  let r,body;
  const controller=new AbortController();const deadline=setTimeout(()=>controller.abort(),25000);
- try{r=await fetch('/api/'+path,{...options,headers,credentials:'same-origin',signal:controller.signal});body=r.headers.get('content-type')?.includes('json')?await r.json():null;}
- catch(err){throw new Error(err.name==='AbortError'?'El servidor tarda en responder. Revisa el listado antes de repetir el registro.':'No pudimos conectar con el servidor. Conservamos tus datos para reintentar.');}
+ try{r=await sessionFetch('/api/'+path,{...options,headers,signal:controller.signal});body=r.headers.get('content-type')?.includes('json')?await r.json():null;}
+ catch(err){if(guard.blocked)throw changed();throw new Error(err.name==='AbortError'?'El servidor tarda en responder. Revisa el listado antes de repetir el registro.':'No pudimos conectar con el servidor. Conservamos tus datos para reintentar.');}
  finally{clearTimeout(deadline);}
+ if(guard.blocked)throw changed();
  if(!r.ok){
   const flatten=value=>typeof value==='string'?[value]:value&&typeof value==='object'?Object.values(value).flatMap(flatten):[];
   const failure=new Error(flatten(body).join(' ')||'No fue posible completar la operación.');
@@ -49,7 +65,7 @@ function paginationURL(number){const query=new URLSearchParams(params);query.set
 function pages(result){return `<p>${esc(result.count)} registros · Página ${esc(params.get('pagina')||1)}</p><div class="actions">${result.previous?link('← Anterior',paginationURL(Number(params.get('pagina')||1)-1)):''}${result.next?link('Siguiente →',paginationURL(Number(params.get('pagina')||1)+1)):''}</div>`;}
 
 const commercial=window.AmaruCommercial({api,esc,head,panel,input,select,area,check,form,table,btn,link,note,currency,date,dialog,close,message,has,screen,params,pages,list,get session(){return session;}});
-const organizationQR=window.AmaruOrganizationQR({api,esc,head,panel,input,select,check,form,table,btn,link,note,dialog,message,screen,params,date,mountAppointmentCalendar,invitationDialog,get session(){return session;}});
+const organizationQR=window.AmaruOrganizationQR({api,esc,head,panel,input,select,check,form,table,btn,link,note,dialog,message,screen,params,date,mountAppointmentCalendar,invitationDialog,resource:guard.resource,get session(){return session;}});
 document.addEventListener('invalid',event=>{
  const f=event.target.form;if(!f?.dataset.form)return;
  const label=[...event.target.labels||[]].map(item=>item.textContent.trim()).find(Boolean);
@@ -309,7 +325,7 @@ function catalogPrice(product){
 }
 function catalogCard(product, featured=false){
  const category=opticalCategories.find(([value])=>value===product.category);
- const image=product.image_url||storeImage(category?.[2]||'opticos');
+ const image=guard.resource(product.image_url)||storeImage(category?.[2]||'opticos');
  const details='producto.html?id='+product.id;
  const availability=stockLabel(product),title=productTitle(product);
  return `<article class="store-product"><a class="store-product-media" href="${details}" aria-label="Ver ${esc(title)}">
@@ -370,7 +386,7 @@ async function renderCatalog(){
  const navigation=manage?link('Vista pública','catalogo.html'):has('view_product')?link('Administrar catálogo','catalogo.html?gestion=1'):'';
  const create=manage&&has('add_product')?btn('Nuevo producto','product-new'):'';
  const cards=data.results.map(p=>!manage?catalogCard(p):panel(p.name,
-  `<img src="${esc(p.active&&p.image_url?p.image_url:'/static/interfaz/img/atencion_optica.svg')}" alt="${esc(p.name)}" style="width:100%;max-height:220px;object-fit:contain">
+  `<img src="${esc(p.active&&p.image_url?guard.resource(p.image_url):'/static/interfaz/img/atencion_optica.svg')}" alt="${esc(p.name)}" style="width:100%;max-height:220px;object-fit:contain">
   <p>${esc(p.description)}</p><dl><dt>Categoría</dt><dd>${esc(p.stock_category_name||categories.find(([value])=>value===p.category)?.[1]||p.category)}</dd>
   <dt>Tipo, cristal y color</dt><dd>${esc([p.lens_type,p.crystal,p.color].filter(Boolean).join(' · ')||'Por definir')}</dd>
   <dt>Tratamientos</dt><dd>${esc(p.treatments||'Por definir')}</dd></dl>
@@ -486,7 +502,7 @@ async function agreementCodeDialog(id, historyPage=1){
 
 async function showAgreementQR(id){
  const data=await api('agreements/'+id+'/qr/');
- const image='/api/agreements/'+encodeURIComponent(id)+'/qr/?image=png';
+ const image=guard.resource('/api/agreements/'+encodeURIComponent(id)+'/qr/?image=png');
  dialog('QR de convenio','<div class="attention-qr"><img alt="Código QR del convenio" src="'+esc(image)+'">'+
   '<p class="qr-url">'+esc(data.url)+'</p><div class="actions">'+btn('Copiar enlace','qr-copy',data.url)+
   '<a class="button soft" href="'+esc(image)+'" download="convenio-amaru.png">Descargar QR</a>'+
@@ -564,7 +580,7 @@ async function renderProduct(){
   const productPhotoMatches=variants.length<=1||option?.color&&option.color===p.color;
   const url=option?.image_url||(productPhotoMatches?p.image_url:null);
   const image=screen.querySelector('[data-detail-photo]');
-  image.src=url||storeImage(illustrative);
+  image.src=guard.resource(url)||storeImage(illustrative);
   image.alt=url?[p.name,option?.color].filter(Boolean).join(' · '):'Imagen ilustrativa';
   screen.querySelector('[data-photo-caption]').textContent=url?'':'Imagen ilustrativa';
   const size=screen.querySelector('[data-option-size]');size.hidden=!option?.size;size.querySelector('dd').textContent=option?.size||'';
@@ -604,7 +620,7 @@ async function renderCart(){
  const rows=items.map((i,index)=>{
   const p=products.get(i.product),price=p?.reference_price;
   const photo=p?.variant_options?.find(option=>option.label===i.variant)?.image_url||p?.image_url;
-  return ['<div class="cart-product">'+(photo?'<img src="'+esc(photo)+'" alt="">':'')+'<div>'+esc(productTitle(p))+'<br><small>'+esc([...new Set([i.variant,p?.lens_type,p?.crystal,p?.color,p?.treatments].filter(Boolean))].join(' · '))+'</small></div></div>',
+  return ['<div class="cart-product">'+(photo?'<img src="'+esc(guard.resource(photo))+'" alt="">':'')+'<div>'+esc(productTitle(p))+'<br><small>'+esc([...new Set([i.variant,p?.lens_type,p?.crystal,p?.color,p?.treatments].filter(Boolean))].join(' · '))+'</small></div></div>',
    `<input aria-label="Cantidad de ${esc(p?.name||'producto')}" type="number" min="1" max="99" value="${i.quantity}" data-cart-index="${index}">`,
    price==null?'Por confirmar':currency(price),price==null?'Por confirmar':currency(price*i.quantity),p?.requires_prescription?'Revisión de receta vigente':'No requiere',btn('Quitar','cart-remove',index)];
  });
@@ -811,8 +827,8 @@ function mountAppointmentCalendar(form,calendar){
 async function showAttentionQR(){
  clearInterval(qrRefresh);
  const data=await api('attention-qr/');
- dialog('Formulario de atención — Ópticas Amaru',`<div class="attention-qr"><p>Escanea el código con la cámara del celular y completa el formulario.</p>${data.warning?note(data.warning):''}${data.scannable?`<img id="attention-qr" src="/api/attention-qr/?image=png&t=${Date.now()}" alt="Código QR del formulario público de atención"><p class="qr-url">${esc(data.url)}</p><div class="actions">${btn('Copiar enlace','qr-copy',data.url)}${btn('Ampliar QR','qr-enlarge')}${link('Descargar QR','/api/attention-qr/?image=png&download=1')}${btn('Imprimir QR','qr-print')}</div>${data.staff_url?link('Solicitudes de la demostración',data.staff_url):''}`:''}</div>`);
- qrRefresh=setInterval(async()=>{if(!document.getElementById('app-dialog').open||!document.querySelector('.attention-qr')){clearInterval(qrRefresh);return;}try{const next=await api('attention-qr/');if(next.url!==data.url)await showAttentionQR();}catch(e){message(e.message);}},10000);
+ dialog('Formulario de atención — Ópticas Amaru',`<div class="attention-qr"><p>Escanea el código con la cámara del celular y completa el formulario.</p>${data.warning?note(data.warning):''}${data.scannable?`<img id="attention-qr" src="${esc(guard.resource('/api/attention-qr/?image=png&t='+Date.now()))}" alt="Código QR del formulario público de atención"><p class="qr-url">${esc(data.url)}</p><div class="actions">${btn('Copiar enlace','qr-copy',data.url)}${btn('Ampliar QR','qr-enlarge')}${link('Descargar QR','/api/attention-qr/?image=png&download=1')}${btn('Imprimir QR','qr-print')}</div>${data.staff_url?link('Solicitudes de la demostración',data.staff_url):''}`:''}</div>`);
+ qrRefresh=setInterval(async()=>{if(!document.getElementById('app-dialog')?.open||!document.querySelector('.attention-qr')){clearInterval(qrRefresh);return;}try{const next=await api('attention-qr/',{headers:{'X-Amaru-Background':'1'}});if(next.url!==data.url)await showAttentionQR();}catch(e){message(e.message);}},10000);
 }
 function printAttentionQR(){const img=document.getElementById('attention-qr');if(!img)return;const win=window.open('about:blank','_blank');if(!win)throw new Error('Permite abrir la ventana de impresión.');win.document.write('<!doctype html><title>QR — Ópticas Amaru</title><style>body{font:20px sans-serif;text-align:center}img{width:440px;max-width:90%}p{overflow-wrap:anywhere}</style><h1>Formulario de atención — Ópticas Amaru</h1><p>Escanea para dejar tu solicitud</p><img alt="QR" src="'+img.src+'"><p>'+esc(document.querySelector('.qr-url').textContent)+'</p>');win.document.close();win.onload=()=>win.print();}
 
@@ -967,7 +983,18 @@ async function delivery(orderId=params.get('pedido')){
  setupSignature();
 }
 function setupSignature(){signature='';const canvas=document.getElementById('signature'),ctx=canvas.getContext('2d'),rect=canvas.getBoundingClientRect();canvas.width=Math.max(300,rect.width);canvas.height=180;ctx.lineWidth=2.5;ctx.lineCap='round';let drawing=false,points=0;canvas.onpointerdown=e=>{drawing=true;canvas.setPointerCapture(e.pointerId);ctx.beginPath();ctx.moveTo(e.offsetX,e.offsetY);};canvas.onpointermove=e=>{if(!drawing)return;ctx.lineTo(e.offsetX,e.offsetY);ctx.stroke();points++;};canvas.onpointerup=()=>{drawing=false;if(points>3)signature=canvas.toDataURL('image/png');};canvas.clear=()=>{ctx.clearRect(0,0,canvas.width,canvas.height);signature='';points=0;};}
-async function openFile(path){const win=window.open('about:blank','_blank');try{const r=await fetch('/api/'+path,{credentials:'same-origin'});if(!r.ok)throw new Error('No se pudo acceder al documento autorizado.');if(r.headers.get('content-type')?.includes('json')){const data=await r.json();if(win)win.location=data.url;else location.href=data.url;}else{const url=URL.createObjectURL(await r.blob());if(win)win.location=url;else location.href=url;setTimeout(()=>URL.revokeObjectURL(url),60000);}}catch(e){win?.close();throw e;}}
+async function openFile(path){
+ const win=window.open('about:blank','_blank');
+ try{
+  const response=await sessionFetch('/api/'+path);
+  if(!response.ok)throw new Error('No se pudo acceder al documento autorizado.');
+  const redirect=response.headers.get('content-type')?.includes('json');
+  const url=redirect?(await response.json()).url:URL.createObjectURL(await response.blob());
+  if(!redirect)setTimeout(()=>URL.revokeObjectURL(url),60000);
+  if(guard.blocked)throw changed();
+  if(win)win.location=url;else location.href=url;
+ }catch(e){win?.close();throw e;}
+}
 document.addEventListener('change',async e=>{
  const field=e.target;
  if(field.matches('[data-form=product] [name=brand]')){const models=await api('product-models/?brand='+encodeURIComponent(field.value));const select=field.form.elements.model;select.innerHTML='<option value="">Sin modelo</option>'+models.results.map(m=>'<option value="'+m.id+'">'+esc(m.name)+'</option>').join('');return;}
@@ -1080,7 +1107,12 @@ document.addEventListener('submit',async e=>{
   const result=await api('union/workers/'+data.id+'/',{method:data.action==='edit'?'PATCH':'POST',body:data});
   if(result.invitation){close();await render();invitationDialog(result.invitation);return;}break;
  }
- case 'union-password':await api('union/account/',{method:'POST',body:data});location.reload();return;
+ case 'union-password':
+  await guard.transition(async()=>{
+   const result=await api('union/account/',{method:'POST',body:data});
+   guard.accept(result.context,{keepCart:true});
+  });
+  location.reload();return;
  case 'pickup-validate':{
   const code=data.code.trim();
   if(f.dataset.confirmIdentity&&!data.identity_checked)throw new Error('Confirma que verificaste la identidad.');
@@ -1094,10 +1126,12 @@ document.addEventListener('submit',async e=>{
   close();pickupReview={order:result.order,proof:result.proof};await delivery(result.order);return;
  }
  case 'login':{
-  const r=await api('login/',{method:'POST',body:{username:data.username,password:data.password}});
-  csrf=r.csrf;
+  const identity=await guard.transition(async()=>{
+   const result=await api('login/',{method:'POST',body:{username:data.username,password:data.password}});
+   guard.accept(result.context,{keepCart:!session.authenticated&&result.client_active&&!result.staff});
+   return result;
+  });
   if(page==='consulta'&&params.get('vista')==='acceso'){
-   const identity=await api('session/');
    location.replace(identity.staff?'dashboard.html':identity.union||identity.representative?'representante.html':'consulta.html?vista=perfil');
   }else location.reload();
   return;
@@ -1158,7 +1192,14 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-op]'
   break;
  }
  case 'inquiry-detail':{const r=await api('inquiries/'+id+'/');dialog('Solicitud #'+r.id,`<dl><dt>Solicitante</dt><dd>${esc(r.name)}</dd><dt>Contacto</dt><dd>${esc(r.phone)} · ${esc(r.email||'No informado')}</dd><dt>Tipo y origen</dt><dd>${esc(r.kind)} · ${esc(r.origin_label||(r.source==='qr'?'Código QR':'Sitio web'))}</dd><dt>Recepción</dt><dd>${date(r.created_at)}</dd><dt>Atención solicitada</dt><dd>${esc(r.service)} · ${esc(r.day||'')} ${esc(r.slot||'')}</dd><dt>Motivo y observaciones</dt><dd>${esc(r.reason)}</dd><dt>Estado</dt><dd>${esc(r.status)}</dd></dl>${r.kind==='compra'?btn('Detalle de compra','purchase-detail',r.id):''}${r.agreement?`<p>Convenio ${esc(r.agreement_name||'asociado')} · ${esc(r.agreement_role)} · ${esc(r.verification_state)}</p>`:''}${r.verification_state==='pendiente'&&has('change_agreement')?(r.managed_union?link('Revisar afiliación en Sindicatos','sindicatos.html'):btn('Validar pertenencia','agreement-review',r.id)):''}${r.product?`<p>Producto de catálogo #${esc(r.product)}</p>`:''}${r.prescription&&has('view_prescription')?btn('Ver receta autorizada','file','prescriptions/'+r.prescription+'/file/'):''}${r.client?link('Revisar ficha asociada','detalle_cliente.html?cliente='+r.client):''}`);break;}
- case 'logout':await api('logout/',{method:'POST',body:{}});location.href='index.html';break;
+ case 'logout':{
+  await guard.transition(async()=>{
+   const result=await api('logout/',{method:'POST',body:{}});
+   guard.accept(result.context);
+  });
+  location.href='index.html';
+  break;
+ }
  case 'particular-visit':
  case 'agreement-visit':{
   const mode=b.dataset.op==='agreement-visit'?'agreement':'visit';
@@ -1336,6 +1377,11 @@ function updateCartCount(){
  if(cart)cart.textContent=quantity?'Carrito ('+quantity+')':'Carrito';
 }
 
+function identityLabel(){
+ const role=session.organization_name?session.role_label+' · '+session.organization_name:session.role_label;
+ return '<span class="session-identity"><strong>'+esc(session.display_name)+'</strong><small>'+esc(role)+'</small></span>';
+}
+
 function showPublicAccount(){
  const container=document.querySelector('[data-account-nav]');
  if(!container)return;
@@ -1344,16 +1390,22 @@ function showPublicAccount(){
  if(!session.has_benefits&&!session.union&&!session.representative&&!session.staff){
   document.querySelector('[data-convenios-nav]')?.remove();
  }
- const accountLinks=[link('Mi perfil','consulta.html?vista=perfil'),link('Mis pedidos','consulta.html')];
- if(session.client_active){
-  accountLinks.push(link('Mis cotizaciones','consulta.html?vista=perfil#mis-cotizaciones'),link('Mis pagos','pagos.html'));
-  if(session.has_benefits)accountLinks.push(link('Mis beneficios','mis_beneficios.html'));
+ const accountLinks=[];
+ if(session.staff){
+  accountLinks.push(link('Panel del personal','dashboard.html'));
+  if(session.django_admin)accountLinks.push(link('Administración del sistema','/admin/'));
+ }else if(session.union||session.representative){
+  accountLinks.push(link('Acceso de representantes','representante.html'));
+ }else{
+  accountLinks.push(link('Mi perfil','consulta.html?vista=perfil'),link('Mis pedidos','consulta.html'));
+  if(session.client_active){
+   accountLinks.push(link('Mis cotizaciones','consulta.html?vista=perfil#mis-cotizaciones'),link('Mis pagos','pagos.html'));
+   if(session.has_benefits)accountLinks.push(link('Mis beneficios','mis_beneficios.html'));
+  }
  }
- if(session.union||session.representative)accountLinks.push(link('Acceso de representantes','representante.html'));
- if(session.staff)accountLinks.push(link('Panel del personal','dashboard.html'));
  accountLinks.push(link('Cambiar contraseña','/mi-cuenta/contrasena/'),btn('Cerrar sesión','logout'));
- container.innerHTML='<details class="account-menu"><summary>Mi cuenta</summary><div class="account-links">'+
-  (session.display_name?'<p>Hola, '+esc(session.display_name)+'</p>':'')+accountLinks.join('')+'</div></details>';
+ container.innerHTML=identityLabel()+'<details class="account-menu"><summary>Mi cuenta</summary><div class="account-links">'+
+  '<p>Hola, '+esc(session.display_name)+'</p>'+accountLinks.join('')+'<small>'+guard.shared+'</small></div></details>';
  const menu=container.querySelector('details');
  document.addEventListener('click',event=>{if(menu.open&&!menu.contains(event.target))menu.open=false;});
  menu.addEventListener('keydown',event=>{if(event.key==='Escape'){menu.open=false;menu.querySelector('summary').focus();}});
@@ -1401,7 +1453,7 @@ function showPublicAccount(){
   const topbar=document.querySelector('.topbar');if(topbar)topbar.innerHTML=link('Mis pedidos','consulta.html')+link('Mis documentos','documentos.html');
  }
  const top=document.querySelector('.topbar');
- if(session.authenticated)top?.insertAdjacentHTML('beforeend',(session.union||session.representative?link('Acceso de representantes','representante.html'):'')+
+ if(session.authenticated)top?.insertAdjacentHTML('beforeend',identityLabel()+(session.union||session.representative?link('Acceso de representantes','representante.html'):'')+
   (session.mining?link('Lentes mineros','catalogo.html?scope=mining'):'')+btn('Cerrar sesión','logout'));
  document.querySelectorAll('.demo-tag').forEach(n=>n.textContent='DATOS DEL SERVIDOR');await render();document.dispatchEvent(new Event('amaru-rendered'));
 }catch(e){error(e);}finally{delete document.documentElement.dataset.amaruStarting;document.documentElement.dataset.amaruReady='true';}})();

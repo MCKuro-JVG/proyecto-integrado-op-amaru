@@ -4,6 +4,7 @@ import re
 from django.conf import settings
 from django.contrib.staticfiles import finders
 from django.http import FileResponse, HttpResponse, Http404
+from .session_context import current_context
 
 
 SHARED_PAGES = {
@@ -29,10 +30,13 @@ def interface(request,page='index.html'):
     else:
         html=path.read_text(encoding='utf-8')
     html=re.sub(r'<script src="js/(?:storage|app)\.js[^\"]*" defer></script>','',html)
-    html=html.replace('</head>','<script src="/static/organization_qr.js?v=8944a5da282a" defer></script></head>')
+    html=html.replace('</head>', f'<meta name="amaru-session-context" content="{current_context(request)}">'
+        '<link rel="stylesheet" href="/static/session_context.css?v=ebf718a3de8f">'
+        '<script src="/static/session_context.js?v=61d107628c5c" defer></script></head>')
+    html=html.replace('</head>','<script src="/static/organization_qr.js?v=d096540c4a8f" defer></script></head>')
     html=html.replace('</head>','<script src="/static/commercial.js?v=ebbc6991570c" defer></script></head>')
     html=html.replace('</head>','<script src="/static/password_visibility.js" defer></script></head>')
-    html=html.replace('</head>','<link rel="stylesheet" href="/static/attention.css?v=515c69e71a50">'+'<script src="/static/server.js?v=0cd5e707aa43" defer></script></head>')
+    html=html.replace('</head>','<link rel="stylesheet" href="/static/attention.css?v=515c69e71a50">'+'<script src="/static/server.js?v=77506435bbf0" defer></script></head>')
     html=re.sub(r'(href|src)="((?:css|img|js)/)',r'\1="/static/interfaz/\2',html)
     html=re.sub(r'<div class="demo-banner">.*?</div>','<div class="demo-banner">APLICACIÓN ACADÉMICA · Datos en el servidor · Sin envíos de correo o mensajes · Use datos ficticios</div>',html)
     html=re.sub(r'bootstrap\.js\?v=[a-z0-9]+', 'bootstrap.js?v=async1', html)

@@ -1,0 +1,18 @@
+{% load static %}<!doctype html>
+<html lang="es-CL">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>La sesión cambió | Ópticas Amaru</title>
+  <link rel="stylesheet" href="{% static 'session_context.css' %}?v=ebf718a3de8f">
+  {% include 'brand_favicons.html' %}
+</head>
+<body>
+  <main class="session-conflict" aria-labelledby="session-conflict-title">
+    <h1 id="session-conflict-title">La sesión cambió</h1>
+    <p>{{ session_message }}</p>
+    <p>Las pestañas del mismo perfil comparten el inicio y el cierre de sesión.</p>
+    <a class="button primary" href="/app/">Volver a Ópticas Amaru</a>
+  </main>
+</body>
+</html>

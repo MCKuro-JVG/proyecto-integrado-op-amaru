@@ -1,7 +1,7 @@
 /* QR de organización. Toda vinculación y validación se persiste en Django. */
 window.AmaruOrganizationQR=function(ctx){
  'use strict';
- const {api,esc,head,panel,input,select,check,form,table,btn,link,note,dialog,message,screen,params,date,mountAppointmentCalendar}=ctx;
+ const {api,esc,head,panel,input,select,check,form,table,btn,link,note,dialog,message,screen,params,date,mountAppointmentCalendar,resource}=ctx;
  let organization=null,rosterTimer=null,unionTimer=null,refreshCalendar=null,rosterBusy=false,rosterSnapshot='';
  const endpoint=(purpose,token)=>'organization-qr/'+purpose+'/'+encodeURIComponent(token)+'/';
  const hidden=(name,value)=>'<input type="hidden" name="'+name+'" value="'+esc(value)+'">';
@@ -66,10 +66,10 @@ window.AmaruOrganizationQR=function(ctx){
   const qrCards='<div class="organization-qr-cards" id="qr-cards">'+organization.codes.map(c=>panel(c.purpose==='worker'?'Registrar trabajadores':'Consultas del convenio',
     '<p><strong>'+esc(organization.name)+'</strong></p>'+note(c.purpose==='worker'?'Registra una solicitud de trabajador asociado. La validación de pertenencia y el acceso se revisan por separado.':'Permite consultar información y enviar preguntas sin crear una cuenta ni habilitar beneficios.')+
     '<p>'+esc(!c.enabled?'QR revocado':organization.available?'QR vigente':'Pendiente de habilitación de la organización')+'</p>'+
-    (c.url?'<img class="organization-qr-image" width="256" height="256" src="'+esc(c.image_url)+'" alt="QR '+esc(c.title)+'">'+
+    (c.url?'<img class="organization-qr-image" width="256" height="256" src="'+esc(resource(c.image_url))+'" alt="QR '+esc(c.title)+'">'+
      '<div class="actions">'+action(c.purpose==='worker'?'Mostrar QR de registro de trabajadores':'Mostrar QR de consultas','show',c.purpose)+
      action('Ampliar','zoom',c.purpose)+
-     '<a class="button soft" href="'+esc(c.image_url+'&download=1')+'" download>Descargar QR</a>'+action('Copiar enlace','copy',c.purpose)+action('Imprimir QR','print',c.purpose)+'</div>':note('Configura una dirección HTTPS pública para generar el QR.'))+
+     '<a class="button soft" href="'+esc(resource(c.image_url+'&download=1'))+'" download>Descargar QR</a>'+action('Copiar enlace','copy',c.purpose)+action('Imprimir QR','print',c.purpose)+'</div>':note('Configura una dirección HTTPS pública para generar el QR.'))+
     (organization.can_manage?'<div class="actions">'+action('Regenerar QR','change',c.purpose+':rotate')+action(c.enabled?'Revocar QR':'Volver a habilitar','change',c.purpose+(c.enabled?':revoke':':enable'))+'</div>':''))).join('')+'</div>';
   const workers='<div id="organization-workers">'+panel('Trabajadores registrados',search+
     link('Limpiar filtros','qr_organizacion.html?organizacion='+id+'&vista=trabajadores#organization-workers')+
@@ -77,16 +77,17 @@ window.AmaruOrganizationQR=function(ctx){
   screen.innerHTML=header+(roster?workers+qrCards:qrCards+workers)+
    (organization.can_read_inquiries?link('Consultar solicitudes y preguntas','solicitudes.html?agreement='+id):'');
   await refreshRoster();
-  rosterTimer=setInterval(()=>{if(!document.hidden&&!document.getElementById('app-dialog').open)refreshRoster();},20000);
+  rosterTimer=setInterval(()=>{if(!document.hidden&&document.getElementById('app-dialog')?.open===false)refreshRoster(true);},20000);
   if(location.hash==='#organization-workers')document.getElementById('organization-workers').scrollIntoView();
  }
- async function refreshRoster(){
+ async function refreshRoster(passive=false){
   if(rosterBusy||!organization||!screen.querySelector('[data-org-roster]'))return;
   rosterBusy=true;
   try{
    const query=new URLSearchParams([...params].filter(([key])=>['q','state','desde','hasta'].includes(key)));
    query.set('page',params.get('pagina')||'1');
-   const data=await api('organization-qrs/'+organization.id+'/registrations/?'+query);
+   const data=await api('organization-qrs/'+organization.id+'/registrations/?'+query,
+    passive?{headers:{'X-Amaru-Background':'1'}}:{});
    const target=screen.querySelector('[data-org-roster]');if(!target)return;
    const snapshot=JSON.stringify(data);
    if(snapshot===rosterSnapshot){
@@ -111,12 +112,12 @@ window.AmaruOrganizationQR=function(ctx){
  }
  function showCode(purpose, enlarged=false){
   const c=organization.codes.find(c=>c.purpose===purpose);if(!c?.url)throw new Error('El QR no tiene dirección pública.');
-  dialog(c.title,'<div class="organization-qr-dialog'+(enlarged?' enlarged':'')+'"><h3>'+esc(organization.name)+'</h3><img class="organization-qr-image" src="'+esc(c.image_url)+'" alt="'+esc(c.title)+'"><p class="qr-url">'+esc(c.url)+'</p><div class="actions">'+action('Ampliar QR','enlarge',purpose)+action('Copiar enlace','copy',purpose)+action('Imprimir QR','print',purpose)+'</div></div>');
+  dialog(c.title,'<div class="organization-qr-dialog'+(enlarged?' enlarged':'')+'"><h3>'+esc(organization.name)+'</h3><img class="organization-qr-image" src="'+esc(resource(c.image_url))+'" alt="'+esc(c.title)+'"><p class="qr-url">'+esc(c.url)+'</p><div class="actions">'+action('Ampliar QR','enlarge',purpose)+action('Copiar enlace','copy',purpose)+action('Imprimir QR','print',purpose)+'</div></div>');
  }
  function printCode(purpose){
   const c=organization.codes.find(c=>c.purpose===purpose);if(!c?.url)return;
   const win=window.open('about:blank','_blank');if(!win)throw new Error('Permite abrir la ventana de impresión.');
-  win.document.write('<!doctype html><html lang="es"><title>'+esc(c.title)+'</title><style>body{font:20px sans-serif;text-align:center;padding:24px}img{width:420px;max-width:90%}p{overflow-wrap:anywhere}</style><h1>'+esc(c.title)+'</h1><h2>'+esc(organization.name)+'</h2><img alt="QR" src="'+esc(c.image_url)+'"><p>'+esc(c.url)+'</p><p>La pertenencia requiere validación. Este QR no concede acceso a información privada.</p></html>');
+  win.document.write('<!doctype html><html lang="es"><title>'+esc(c.title)+'</title><style>body{font:20px sans-serif;text-align:center;padding:24px}img{width:420px;max-width:90%}p{overflow-wrap:anywhere}</style><h1>'+esc(c.title)+'</h1><h2>'+esc(organization.name)+'</h2><img alt="QR" src="'+esc(resource(c.image_url))+'"><p>'+esc(c.url)+'</p><p>La pertenencia requiere validación. Este QR no concede acceso a información privada.</p></html>');
   win.addEventListener('load',()=>win.print(),{once:true});
   win.document.close();
  }
@@ -218,7 +219,7 @@ window.AmaruOrganizationQR=function(ctx){
  }
  function watchUnion(data,render){
   clearInterval(unionTimer);let snapshot=JSON.stringify(data);
-  unionTimer=setInterval(async()=>{if(document.hidden||document.getElementById('app-dialog').open)return;try{const next=await api('union/portal/');if(JSON.stringify(next)!==snapshot){snapshot=JSON.stringify(next);await render();}}catch{}},10000);
+  unionTimer=setInterval(async()=>{if(document.hidden||document.getElementById('app-dialog')?.open!==false)return;try{const next=await api('union/portal/',{headers:{'X-Amaru-Background':'1'}});if(JSON.stringify(next)!==snapshot){snapshot=JSON.stringify(next);await render();}}catch{}},10000);
  }
  try{const channel=new BroadcastChannel('amaru-organization-updates');channel.onmessage=()=>refreshRoster();}catch{}
  return {publicPage,managePage,click,submit,watchUnion};
