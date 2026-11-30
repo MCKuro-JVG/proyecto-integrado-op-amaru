@@ -31,7 +31,7 @@ def interface(request,page='index.html'):
         html=path.read_text(encoding='utf-8')
     html=re.sub(r'<script src="js/(?:storage|app)\.js[^\"]*" defer></script>','',html)
     html=html.replace('</head>', f'<meta name="amaru-session-context" content="{current_context(request)}">'
-        '<link rel="stylesheet" href="/static/session_context.css?v=ebf718a3de8f">'
+        '<link rel="stylesheet" href="/static/session_context.css?v=f448fa689efb">'
         '<script src="/static/session_context.js?v=61d107628c5c" defer></script></head>')
     html=html.replace('</head>','<script src="/static/organization_qr.js?v=d096540c4a8f" defer></script></head>')
     html=html.replace('</head>','<script src="/static/commercial.js?v=ebbc6991570c" defer></script></head>')

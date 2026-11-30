@@ -49,5 +49,12 @@
 .session-conflict .button:focus-visible { outline: 2px solid #35282a; outline-offset: 3px; }
 
 @media (max-width: 600px) {
-  .public-header [data-account-nav] .session-identity { flex-basis: 100%; max-width: 150px; }
+  .public-header [data-account-nav] {
+    flex: 0 1 auto;
+    flex-flow: column nowrap;
+    align-items: flex-end;
+    max-width: 152px;
+    margin-inline-start: 0;
+  }
+  .public-header [data-account-nav] .session-identity { text-align: end; }
 }
