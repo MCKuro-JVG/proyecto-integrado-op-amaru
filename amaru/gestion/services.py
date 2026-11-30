@@ -160,6 +160,10 @@ def receive_inquiry(data, actor, *, submitted_code=None, organization_qr=None, s
     if Inquiry.objects.filter(**fields,created_at__gte=timezone.now()-timedelta(minutes=5)).exclude(status__in=['Cerrada','Cancelada']).exists():
         raise Conflict('Ya se recibió una solicitud equivalente recientemente. Espere antes de repetirla.')
     defaults = dict(data)
+    if registration and data.get('privacy_version') and not staff_registration:
+        defaults['privacy_accepted_at'] = timezone.now()
+    if data['kind'] in ('agenda', 'contacto', 'lentes') and actor and actor.is_authenticated:
+        defaults['client'] = Client.objects.filter(user=actor, active=True).first()
     defaults['origin'] = ('administrative' if staff_registration else 'manual_code' if submitted_code and registration
         else 'qr_general' if data.get('source') == 'qr'
         else 'administrative' if actor and actor.is_authenticated and actor.has_perm('gestion.view_inquiry') else 'web')

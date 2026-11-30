@@ -6,25 +6,53 @@ from django.contrib.staticfiles import finders
 from django.http import FileResponse, HttpResponse, Http404
 
 
+SHARED_PAGES = {
+    'pagos.html': ('gestion.view_transferpayment', 'Mis pagos'),
+    'mis_beneficios.html': ('', 'Mis beneficios'),
+    'representante.html': ('', 'Acceso de representantes'),
+    'recepcion.html': ('gestion.add_receipt', 'Retiro de lentes'),
+    'documentos.html': ('gestion.view_receipt', 'Mis documentos'),
+}
+
+
 def interface(request,page='index.html'):
     root=settings.BASE_DIR.parent/'frontend_amaru'
     path=root/page
     if not re.fullmatch(r'[a-z_]+\.html',page) or not path.is_file(): raise Http404
     if page in {'registro.html','privacidad.html'} and getattr(settings,'ATTENTION_PUBLIC_ONLY',False): raise Http404
-    html=path.read_text(encoding='utf-8')
+    shared = SHARED_PAGES.get(page)
+    if shared and (not shared[0] or not request.user.has_perm(shared[0])):
+        _, title = shared
+        html = (root / 'consulta.html').read_text(encoding='utf-8')
+        html = html.replace('data-page="consulta"', f'data-page="{path.stem}"')
+        html = re.sub(r'<title>[^<]+</title>', f'<title>{title} · Ópticas Amaru</title>', html)
+    else:
+        html=path.read_text(encoding='utf-8')
     html=re.sub(r'<script src="js/(?:storage|app)\.js[^\"]*" defer></script>','',html)
-    html=html.replace('</head>','<script src="/static/organization_qr.js?v=a588a8956986" defer></script></head>')
-    html=html.replace('</head>','<script src="/static/commercial.js?v=cfbf53bfccd9" defer></script></head>')
-    html=html.replace('</head>','<link rel="stylesheet" href="/static/attention.css?v=515c69e71a50">'+'<script src="/static/server.js?v=88fc729ee148" defer></script></head>')
+    html=html.replace('</head>','<script src="/static/organization_qr.js?v=8944a5da282a" defer></script></head>')
+    html=html.replace('</head>','<script src="/static/commercial.js?v=ebbc6991570c" defer></script></head>')
+    html=html.replace('</head>','<script src="/static/password_visibility.js" defer></script></head>')
+    html=html.replace('</head>','<link rel="stylesheet" href="/static/attention.css?v=515c69e71a50">'+'<script src="/static/server.js?v=0cd5e707aa43" defer></script></head>')
     html=re.sub(r'(href|src)="((?:css|img|js)/)',r'\1="/static/interfaz/\2',html)
     html=re.sub(r'<div class="demo-banner">.*?</div>','<div class="demo-banner">APLICACIÓN ACADÉMICA · Datos en el servidor · Sin envíos de correo o mensajes · Use datos ficticios</div>',html)
     html=re.sub(r'bootstrap\.js\?v=[a-z0-9]+', 'bootstrap.js?v=async1', html)
     html=html.replace('Personal · DEMO ↗','Acceso del personal ↗')
     html=html.replace('Datos ficticios guardados solo en este navegador. El acceso DEMO no es autenticación.',
                       'Usa datos ficticios. La aplicación guarda los registros en el servidor.')
-    if 'id="public-nav"' in html:
-        signup='' if getattr(settings,'ATTENTION_PUBLIC_ONLY',False) else '<a data-signup-nav href="/app/registro.html">Crear cuenta</a>'
-        html=html.replace('</nav>', '<a href="portal_convenios.html">Convenios</a><a href="carrito.html">Carrito</a>'+signup+'</nav>', 1)
+    if 'id="public-nav"' in html and not getattr(settings, 'ATTENTION_PUBLIC_ONLY', False):
+        # El cliente comparte la misma navegación en pagos, pedidos y catálogo.
+        items = [('index.html', 'Inicio'), ('consulta.html', 'Mis pedidos'), ('carrito.html', 'Carrito'),
+                 ('privacidad.html', 'Privacidad'), ('formulario_remoto.html?tipo=contacto', 'Contacto')]
+        links = ''.join(f'<a href="{url}" {"aria-current=page class=current" if page == url else ""}>{label}</a>'
+                        for url, label in items)
+        links += '<a data-convenios-nav href="portal_convenios.html">Convenios</a><a data-signup-nav href="/app/registro.html">Crear cuenta</a>'
+        html = re.sub(r'(<nav id="public-nav"[^>]*>).*?(</nav>)', lambda match: match[1]+links+match[2], html, count=1, flags=re.DOTALL)
+        html = re.sub(r'<a class="staff-entry"[^>]*>.*?</a>', '', html, count=1, flags=re.DOTALL)
+        html = html.replace('</header>', '<div data-account-nav><a class="button primary" href="/app/consulta.html?vista=acceso">Iniciar sesión</a></div></header>', 1)
+        html = re.sub(r'<div class="demo-banner">.*?</div>', '', html, count=1)
+        html = html.replace('Puedes reintentar sin borrar los datos de la demostración.', 'Puedes volver a intentar.')
+        html = html.replace('Activa JavaScript para utilizar este prototipo interactivo.', 'Activa JavaScript para utilizar esta página.')
+        html = re.sub(r'<footer class="public-footer">.*?</footer>', '<footer class="public-footer">Ópticas Amaru · Atención en línea</footer>', html)
     html=html.replace('Ópticas Amaru · Prototipo académico independiente · Sin reservas ni mensajes reales','Ópticas Amaru · Aplicación académica · Solicitudes sujetas a revisión')
     response=HttpResponse(html)
     response['Cache-Control']='no-store'

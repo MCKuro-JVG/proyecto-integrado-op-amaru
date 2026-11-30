@@ -12,7 +12,10 @@ for prefix, view in [('benefits',commercial.Benefits),('stock',commercial.Stocks
                      ('brands',commercial.Brands),('product-models',commercial.Models),('stock-categories',commercial.Categories),
                      ('suppliers',commercial.Suppliers),('variants',commercial.Variants)]:
     router.register(prefix,view,basename=prefix)
-urlpatterns=[path('staff-summary/', api.staff_summary),
+urlpatterns=[path('staff-summary/', api.staff_summary), path('clients/<int:pk>/visit/', api.client_visit),
+    path('membership/validate-code/', membership.validate_code),
+    path('membership/register-worker/', organization_qr.register_manual_worker), path('public-attention/', api.public_attention),
+    path('agenda/hours/', agenda.weekly_hours),
     path('organization-qrs/<int:pk>/',organization_qr.management),
     path('organization-qrs/<int:pk>/registrations/',organization_qr.registrations),
     path('organization-qrs/<int:pk>/registrations/<int:registration_id>/',organization_qr.affiliation_state),

@@ -1,0 +1,7 @@
+{% extends 'recovery_base.html' %}
+{% block content %}
+<h1>Elige una contraseña nueva</h1>
+{% if validlink %}<form method="post" class="recovery-form">{% csrf_token %}{{ form.as_p }}
+<button class="button primary" type="submit">Guardar contraseña</button></form>
+{% else %}<p>Este enlace venció o ya se utilizó.</p><a href="{% url 'password_reset' %}">Solicitar otro enlace</a>{% endif %}
+{% endblock %}

@@ -24,10 +24,20 @@ class ClientAdmin(LoggedAdmin):
     list_display=['rut','name','category','consent','consent_at']
     search_fields=['rut','name','email']
     list_filter=['active','category','agreement']
+    readonly_fields = ('user',)
+    change_form_template = 'admin/gestion/client/change_form.html'
+
+    def get_urls(self):
+        from .recovery import prepare_customer_reset
+        return [path('<int:pk>/restablecer/', self.admin_site.admin_view(prepare_customer_reset),
+                     name='gestion_client_reset')] + super().get_urls()
+
     def save_model(self,request,obj,form,change):
         super().save_model(request,obj,form,change);record_consent(obj,request.user)
 class AuditAdmin(admin.ModelAdmin):
     list_display=['at','actor','action','model','record_id']
+    search_fields=['action','model','record_id','actor__username']
+    list_filter=['model','at']
     def has_add_permission(self,request):return False
     def has_change_permission(self,request,obj=None):return False
     def has_delete_permission(self,request,obj=None):return False

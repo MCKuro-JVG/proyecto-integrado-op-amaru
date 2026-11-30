@@ -28,9 +28,7 @@ PRIVACY_VERSION = 'academica-1'
 CHALLENGE_SALT = 'gestion.client_registration.v1'
 REVIEW_PERMISSION = 'gestion.change_clientregistration'
 PENDING_MESSAGE = (
-    'Si los datos pueden procesarse, la cuenta queda pendiente de revisión. '
-    'El equipo debe verificar tu correo e identidad antes de habilitar el acceso. '
-    'Este sitio no envía correos automáticos de activación.'
+    'Si la solicitud puede procesarse, nuestro equipo verificará tu correo e identidad antes de activar tu cuenta.'
 )
 
 
@@ -53,7 +51,10 @@ class RegistrationInput(serializers.Serializer):
         return ' '.join(value.split())
 
     def validate_rut(self, value):
-        return normalize_rut(normalize_rut(value))
+        try:
+            return normalize_rut(value)
+        except ValidationError as exc:
+            raise serializers.ValidationError('Ingresa un RUT válido.') from exc
 
     def validate_email(self, value):
         return value.lower()
@@ -76,7 +77,11 @@ class RegistrationInput(serializers.Serializer):
         try:
             validate_password(data['password'], candidate)
         except ValidationError as exc:
-            raise serializers.ValidationError({'password': exc.messages}) from exc
+            labels = {'password_too_short': 'La contraseña debe tener al menos 8 caracteres.',
+                      'password_too_similar': 'Elige una contraseña diferente a tus datos.',
+                      'password_too_common': 'Intenta con otra contraseña.',
+                      'password_entirely_numeric': 'Usa letras además de números.'}
+            raise serializers.ValidationError({'password': [labels.get(error.code, error.message) for error in exc.error_list]}) from exc
         return data
 
 
@@ -111,6 +116,13 @@ def create_pending(data):
                 user=user, rut=rut, email=email, name=data['name'], phone=data['phone'],
                 privacy_version=PRIVACY_VERSION, promotions=data['promotions'],
             )
+            # Una ficha previa se vincula únicamente después de verificar la identidad.
+            client, created = Client.objects.get_or_create(rut=rut, defaults={
+                'name': data['name'], 'email': email, 'phone': data['phone'],
+                'user': user, 'category': 'particular', 'active': False,
+            })
+            if created:
+                record_consent(client, None)
             audit(None, 'Solicitud pública de cuenta de cliente', registration)
     except IntegrityError:
         # Una petición concurrente puede haber reservado el RUT o correo.
@@ -128,29 +140,31 @@ def register(request):
             'privacy_version': PRIVACY_VERSION,
         })
     else:
-        key = 'signup:' + salted_hmac(CHALLENGE_SALT, request.META.get('REMOTE_ADDR', '')).hexdigest()
-        if cache.add(key, 1, 900):
-            attempts = 1
-        else:
-            try:
-                attempts = cache.incr(key)
-            except ValueError:
-                cache.add(key, 1, 900)
-                attempts = 1
-        if attempts > 10:
-            return Response({'detail': 'Demasiados intentos. Inténtalo de nuevo en 15 minutos.'},
-                            status=429, headers={'Retry-After': '900'})
         if request.user.is_authenticated:
             return Response({'detail': 'Cierra la sesión antes de solicitar otra cuenta.'}, status=403)
+        key = 'signup:' + salted_hmac(CHALLENGE_SALT, request.META.get('REMOTE_ADDR', '')).hexdigest()
+        if cache.get(key, 0) >= 10:
+            return Response({'detail': 'Demasiados envíos recientes. Intenta de nuevo en unos minutos.'}, status=429)
         if (not isinstance(request.data, Mapping) or request.data.get('website')
                 or not challenge_valid(request.data.get('challenge'))):
+            count_registration_event(key)
             return Response({'detail': 'No se pudo validar el formulario. Vuelve a intentarlo.'}, status=400)
         form = RegistrationInput(data=request.data)
         form.is_valid(raise_exception=True)
+        count_registration_event(key)
         create_pending(form.validated_data)
         result = Response({'detail': PENDING_MESSAGE}, status=202)
     result['Cache-Control'] = 'no-store'
     return result
+
+
+def count_registration_event(key):
+    # Correcciones normales de los campos quedan fuera del límite antispam.
+    if not cache.add(key, 1, 300):
+        try:
+            cache.incr(key)
+        except ValueError:
+            cache.add(key, 1, 300)
 
 
 @transaction.atomic
@@ -170,12 +184,16 @@ def approve_registration(registration_id, reviewer, *, email_verified, identity_
         raise ValidationError('La cuenta pendiente tiene cambios que requieren revisión separada.')
 
     client = Client.objects.select_for_update().filter(rut=registration.rut).first()
-    if (client and (client.user_id or not client.active)) or Client.objects.filter(user=user).exists():
+    provisioned = bool(client and client.user_id == user.pk and not client.active)
+    if not provisioned and ((client and client.user_id) or Client.objects.filter(user=user).exists()):
         raise ValidationError('No se puede vincular la ficha: está inactiva, ya tiene cuenta o hay un vínculo previo.')
     if client:
-        # No cambia el contacto, los convenios ni las preferencias históricas.
+        if not provisioned and not client.active:
+            raise ValidationError('La ficha está inactiva y requiere revisión separada.')
+        if provisioned:
+            client.active = True
         client.user = user
-        client.save(update_fields=['user', 'updated_at'])
+        client.save(update_fields=['user', 'active', 'updated_at'])
         audit(reviewer, 'Vinculación de ficha tras verificar identidad', client)
     else:
         client = Client.objects.create(

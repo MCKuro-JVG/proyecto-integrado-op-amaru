@@ -9,7 +9,6 @@ from django.conf import settings
 from django.contrib import admin
 from django.contrib.auth import authenticate, login, logout
 from django.core import signing
-from django.core.cache import cache
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction, IntegrityError
 from django.db.models import Exists, F, OuterRef, Q
@@ -17,6 +16,7 @@ from django.http import HttpResponse, FileResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.middleware.csrf import get_token
 from django.views.decorators.csrf import csrf_protect
+from uuid import uuid4
 from django.utils.decorators import method_decorator
 from rest_framework import viewsets, serializers, permissions, status
 from rest_framework.decorators import api_view, permission_classes, action
@@ -153,6 +153,13 @@ class Products(Records):
         if not product.image: return Response(status=404)
         if settings.R2_ENABLED: return redirect(product.image.url)
         return FileResponse(product.image.open('rb'),content_type='image/png' if product.image.name.lower().endswith('.png') else 'image/jpeg')
+
+    @action(detail=True, methods=['get'], url_path=r'variant-image/(?P<variant_pk>[0-9]+)')
+    def variant_image(self, request, pk=None, variant_pk=None):
+        product = self.get_object()
+        variant = get_object_or_404(product.stock_variants.exclude(image=''), pk=variant_pk, active=True)
+        content_type = 'image/png' if variant.image.name.lower().endswith('.png') else 'image/jpeg'
+        return FileResponse(variant.image.open('rb'), content_type=content_type)
 
 
 def catalog_query(products, request):
@@ -372,6 +379,12 @@ class Inquiries(viewsets.GenericViewSet):
         elif verification: qs=qs.filter(verification_state=verification)
         day=self.request.query_params.get('day','')
         agreement = self.request.query_params.get('agreement', '')
+        reference = self.request.query_params.get('reference', '').strip().upper()
+        if reference:
+            match = re.fullmatch(r'AT-([0-9]{1,18})', reference)
+            if not match:
+                raise ValidationError('Ingresa una referencia de atención válida.')
+            qs = qs.filter(pk=int(match[1]))
         if agreement:
             if not re.fullmatch(r'[0-9]{1,18}', agreement):
                 raise ValidationError('Convenio no válido.')
@@ -391,19 +404,7 @@ class Inquiries(viewsets.GenericViewSet):
         return Response(self.get_serializer(self.get_object()).data)
     @method_decorator(csrf_protect)
     def create(self,request):
-        from .attention import check_submission_rate
-        from .services import receive_inquiry
-        check_submission_rate(request)
-        s=self.get_serializer(data=request.data);s.is_valid(raise_exception=True)
-        try:
-            obj, created = receive_inquiry(s.validated_data, request.user,
-                                           submitted_code=str(request.data.get('agreement_code', '')).strip().lower())
-        except IntegrityError:
-            return Response({'detail':'Ese horario ya tiene una solicitud. Seleccione otro.'},status=409)
-        detail = ('Trabajador registrado para el convenio. La afiliación queda pendiente de validar.'
-                  if obj.kind == 'registro' and obj.agreement_id
-                  else 'Solicitud registrada para revisión; no confirma una atención ni envía mensajes.')
-        return Response({'reference': str(obj.token), 'created': created, 'detail': detail}, status=201 if created else 200)
+        return create_inquiry(request)
     def partial_update(self,request,pk=None):
         from .agenda import AgendaConflict, is_open, lock_agenda
         with transaction.atomic():
@@ -420,6 +421,32 @@ class Inquiries(viewsets.GenericViewSet):
                 except IntegrityError: raise ValidationError('No se puede reabrir: horario ocupado.')
             obj.status=value;obj.actor=request.user;obj.save();audit(request.user,'Solicitud: '+value,obj)
         return Response(self.get_serializer(obj).data)
+
+
+@api_view(['POST'])
+@permission_classes([permissions.AllowAny])
+@csrf_protect
+def public_attention(request):
+    if not isinstance(request.data, dict) or request.data.get('kind') not in ('agenda', 'contacto'):
+        raise ValidationError('Selecciona atención o contacto.')
+    return create_inquiry(request)
+
+
+def create_inquiry(request):
+    from .attention import check_submission_rate
+    from .services import receive_inquiry
+    check_submission_rate(request)
+    form = InquirySerializer(data=request.data)
+    form.is_valid(raise_exception=True)
+    try:
+        obj, created = receive_inquiry(form.validated_data, request.user,
+                                       submitted_code=str(request.data.get('agreement_code', '')).strip().lower())
+    except IntegrityError:
+        return Response({'detail': 'Ese horario ya tiene una solicitud. Selecciona otro.'}, status=409)
+    detail = ('La afiliación queda pendiente de validar.' if obj.kind == 'registro' and obj.agreement_id
+              else 'El horario queda sujeto a aprobación del personal.' if obj.kind == 'agenda' else 'El equipo revisará tu solicitud.')
+    return Response({'reference': str(obj.token), 'public_reference': obj.public_reference,
+                     'created': created, 'detail': detail}, status=201 if created else 200)
 
 
 class Receipts(viewsets.ReadOnlyModelViewSet):
@@ -629,6 +656,8 @@ def review_membership(user, pk, values, organization_id=None, *, expected='pendi
 def client_agreement(request, pk):
     if not request.user.has_perms(['gestion.view_client', 'gestion.view_agreement']):
         raise PermissionDenied()
+    if request.method == 'POST':
+        return record_visit(request, pk, by_agreement=True)
     client = get_object_or_404(Client.objects.select_related('agreement'), pk=pk)
     from .unions import membership_for
     membership = membership_for(client)
@@ -641,15 +670,33 @@ def client_agreement(request, pk):
                          'verified': False, 'role': pending.role, 'pending': pending.state == 'pending'})
     latest = client.inquiries.filter(agreement_id=client.agreement_id).exclude(
         verification_state='').order_by('-created_at', '-pk').first() if client.agreement_id else None
-    if request.method == 'POST':
-        if not request.user.has_perm('gestion.add_request'):
-            raise PermissionDenied()
-        audit(request.user, 'Atención presencial por convenio registrada', client)
-        return Response({'detail': 'Atención registrada en la bitácora.'}, status=201)
+    from .membership import verified_agreement
     return Response({'agreement': client.agreement.name if client.agreement else None,
         'available': client.agreement.available if client.agreement else False,
-        'verified': bool(latest and latest.verification_state == 'aprobada'), 'role': latest.agreement_role if latest else None,
+        'verified': bool(verified_agreement(client)), 'role': latest.agreement_role if latest else None,
         'pending': client.inquiries.filter(verification_state='pendiente').exists()})
+
+
+@api_view(['POST'])
+def client_visit(request, pk):
+    return record_visit(request, pk, by_agreement=False)
+
+
+@transaction.atomic
+def record_visit(request, pk, *, by_agreement):
+    from .membership import verified_agreement
+    if not request.user.has_perms(['gestion.view_client', 'gestion.add_request']):
+        raise PermissionDenied()
+    client = get_object_or_404(Client.objects.select_related('agreement'), pk=pk, active=True)
+    agreement = verified_agreement(client, lock=True) if by_agreement else None
+    if by_agreement and not agreement:
+        raise ValidationError('El cliente necesita una afiliación vigente y validada.')
+    service = 'Atención presencial por convenio' if agreement else 'Atención presencial particular'
+    row = Inquiry.objects.create(idempotency_key=uuid4(), client=client, agreement=agreement, origin='in_person',
+        name=client.name, phone=client.phone, email=client.email, kind='presencial', status='Contactada',
+        service=service, reason=service, actor=request.user)
+    audit(request.user, service + ' registrada', row)
+    return Response({'detail': 'Atención registrada.', 'public_reference': row.public_reference}, status=201)
 
 
 @api_view(['GET'])
@@ -657,8 +704,8 @@ def client_agreement(request, pk):
 def session(request):
     token=get_token(request)
     user=request.user
-    client=Client.objects.filter(user=user).first() if user.is_authenticated else None
-    from .membership import representative_for
+    client=Client.objects.select_related('agreement').filter(user=user).first() if user.is_authenticated else None
+    from .membership import representative_for, verified_agreement
     from .unions import membership_for, representative_union
     union = representative_union(user) if user.is_authenticated else None
     membership = membership_for(client) if client and client.active else None
@@ -667,8 +714,13 @@ def session(request):
         user.is_superuser or user.has_perm('auth.view_user')
         or user.has_perm('gestion.change_siteconfiguration')
     )
+    staff = user.is_authenticated and (user.is_superuser or user.groups.filter(name__in=('Administrador', 'Vendedor', 'Taller')).exists()
+        or user.has_perm('gestion.view_client') or user.has_perm('gestion.view_transferpayment'))
+    agreement = verified_agreement(client) if client and client.active else None
     response=Response({'union': bool(union), 'mining': bool(membership), 'representative': bool(representative), 'authenticated':user.is_authenticated,'django_admin': django_admin,'username':user.get_username() if user.is_authenticated else None,
-        'client_id':client.pk if client else None,'permissions':sorted(user.get_all_permissions()) if user.is_authenticated else [],
+        'staff': staff, 'display_name': (client.name if client and client.active else user.get_full_name()) if user.is_authenticated else '',
+        'client_active': bool(client and client.active), 'has_benefits': bool(agreement),
+        'client_id':client.pk if client and client.active else None,'permissions':sorted(user.get_all_permissions()) if user.is_authenticated else [],
         'csrf':token,'storage':'r2' if settings.R2_ENABLED else 'local-private'})
     response['Cache-Control']='no-store'
     return response
@@ -678,17 +730,17 @@ def session(request):
 @permission_classes([permissions.AllowAny])
 @csrf_protect
 def sign_in(request):
-    key='login:'+request.META.get('REMOTE_ADDR','')
-    attempts=cache.get(key,0)
-    if attempts>=10: return Response({'detail':'Demasiados intentos. Espere cinco minutos.'},status=429)
-    cache.set(key,attempts+1,300)
+    from .auth import LOGIN_RETRY_MESSAGE
     class Credentials(serializers.Serializer):
         username=serializers.CharField(max_length=254)
         password=serializers.CharField(max_length=1024,trim_whitespace=False)
     credentials=Credentials(data=request.data);credentials.is_valid(raise_exception=True)
     user=authenticate(request,**credentials.validated_data)
-    if not user: return Response({'detail':'Credenciales inválidas.'},status=400)
-    login(request,user);cache.delete(key)
+    retry_after = getattr(request, 'amaru_retry_after', None)
+    if retry_after:
+        return Response({'detail': LOGIN_RETRY_MESSAGE}, status=429, headers={'Retry-After': str(retry_after)})
+    if not user: return Response({'detail':'El usuario o la contraseña no son correctos. Si acabas de registrarte, espera la activación.'},status=400)
+    login(request,user)
     return Response({'detail':'Sesión iniciada.','csrf':get_token(request)})
 
 

@@ -1,0 +1,7 @@
+{% extends 'recovery_base.html' %}
+{% block content %}
+<h1>Solicitud recibida</h1>
+{% if recovery_smtp %}<p>Si tu cuenta puede recuperarse por correo, recibirás un enlace de un solo uso. Si necesitas ayuda, contacta con Ópticas Amaru.</p>
+{% else %}<p>Contacta con el equipo de Ópticas Amaru para verificar tu identidad y obtener un enlace privado.</p>
+<p><a href="/app/formulario_remoto.html?tipo=contacto">Contactar con Ópticas Amaru</a></p>{% endif %}
+{% endblock %}

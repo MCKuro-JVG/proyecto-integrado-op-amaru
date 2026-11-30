@@ -1,6 +1,5 @@
 """Consulta con referencia privada y bandeja de representantes por organización."""
 from django.db import transaction
-from django.shortcuts import get_object_or_404
 from django.views.decorators.csrf import csrf_protect
 from rest_framework import permissions, serializers
 from rest_framework.decorators import api_view, permission_classes
@@ -12,6 +11,8 @@ from .models import AgreementRepresentative, Inquiry
 
 
 def verified_agreement(client, *, lock=False):
+    if not client.active:
+        return None
     from .unions import membership_for
     membership = membership_for(client, lock=lock)
     if membership:
@@ -30,7 +31,7 @@ def representative_for(user):
 
 
 class StatusInput(serializers.Serializer):
-    reference = serializers.UUIDField()
+    reference = serializers.UUIDField(error_messages={'invalid': 'Ingresa la referencia privada completa.'})
 
 
 @api_view(['POST'])
@@ -41,10 +42,33 @@ def status(request):
     check_submission_rate(request)
     form = StatusInput(data=request.data)
     form.is_valid(raise_exception=True)
-    row = get_object_or_404(Inquiry.objects.exclude(verification_state=''), token=form.validated_data['reference'])
+    row = Inquiry.objects.exclude(verification_state='').filter(token=form.validated_data['reference']).first()
+    if not row:
+        return Response({'detail': 'No se encontró ninguna solicitud asociada a esta referencia.'}, status=404)
     response = Response({'state': row.verification_state, 'reviewed': row.verified_at.date() if row.verified_at else None})
     response['Cache-Control'] = 'no-store'
     return response
+
+
+@api_view(['POST'])
+@permission_classes([permissions.AllowAny])
+@csrf_protect
+def validate_code(request):
+    from .attention import check_submission_rate
+
+    check_submission_rate(request)
+    row = valid_manual_agreement(request.data.get('code') if isinstance(request.data, dict) else None)
+    if not row:
+        return Response({'detail': 'Ingresa un código de convenio válido.'}, status=400)
+    return Response({'organization': row.name, 'allow_dependents': row.allow_dependents}, headers={'Cache-Control': 'no-store'})
+
+
+def valid_manual_agreement(code):
+    from .models import Agreement
+    if not isinstance(code, str) or not 1 <= len(code.strip()) <= 24:
+        return None
+    row = Agreement.objects.filter(code=code.strip().lower()).first()
+    return row if row and row.code_available else None
 
 
 @api_view(['GET'])

@@ -65,6 +65,12 @@ def can_manage(user, agreement):
     return user.has_perm('gestion.change_union' if agreement.has_managed_union else 'gestion.change_agreement')
 
 
+def represents_traditional_agreement(user, agreement):
+    return not agreement.has_managed_union and agreement.available and AgreementRepresentative.objects.filter(
+        user=user, agreement=agreement, active=True,
+    ).exists()
+
+
 def qr_links(request, agreement):
     configured = public_configuration(request)['url']
     parts = urlsplit(configured or '')
@@ -88,6 +94,7 @@ def qr_links(request, agreement):
             'allow_dependents': agreement.allow_dependents, 'benefit_count': benefits.count() if agreement.available else 0,
             'privacy_version': PRIVACY_VERSION,
             'can_edit_workers': staff and not agreement.has_managed_union,
+            'can_register_traditional_workers': represents_traditional_agreement(request.user, agreement),
             'can_manage_union_workers': agreement.has_managed_union and request.user.has_perm('gestion.change_union'),
             'can_register_union_workers': agreement.has_managed_union and (
                 request.user.has_perm('gestion.change_union') or AgreementRepresentative.objects.filter(
@@ -221,6 +228,29 @@ def public(request, purpose, token):
         'detail': detail}, 201 if created else 200)
 
 
+@api_view(['POST'])
+@permission_classes([permissions.AllowAny])
+@csrf_protect
+def register_manual_worker(request):
+    from .membership import valid_manual_agreement
+    check_submission_rate(request)
+    code = request.data.get('code') if isinstance(request.data, Mapping) else None
+    agreement = valid_manual_agreement(code)
+    if not agreement:
+        raise ValidationError({'code': 'Ingresa un código de convenio válido.'})
+    form = WorkerRegistration(data=request.data)
+    form.is_valid(raise_exception=True)
+    data = form.validated_data
+    row, created = receive_inquiry({'kind': 'registro', 'source': 'web', 'name': data['name'],
+        'phone': data['phone'], 'email': data['email'], 'service': 'Registro de trabajador asociado',
+        'reason': 'Solicitud de afiliación por código de convenio.', 'registration_rut': data['rut'],
+        'agreement': agreement, 'agreement_role': data['role'], 'privacy_version': data['privacy_version'],
+        'contact_authorized': True, 'idempotency_key': data['idempotency_key']}, request.user,
+        submitted_code=code.strip().lower())
+    return private({'reference': row.token, 'public_reference': row.public_reference, 'created': created,
+                    'detail': 'Tu afiliación quedó pendiente de validación.'}, 201 if created else 200)
+
+
 def register_worker(request, agreement, token):
     from .purchases import Conflict
     form = WorkerRegistration(data=request.data)
@@ -291,8 +321,8 @@ def filter_workers(rows, request, *, union=False):
 def registrations(request, pk):
     agreement = authorized_organization(request.user, pk)
     if request.method == 'POST':
-        if agreement.has_managed_union or not request.user.has_perms(
-                ['gestion.change_agreement', 'gestion.view_inquiry']):
+        staff = request.user.has_perms(['gestion.change_agreement', 'gestion.view_inquiry'])
+        if agreement.has_managed_union or not (staff or represents_traditional_agreement(request.user, agreement)):
             raise PermissionDenied()
         form = WorkerRegistration(data=request.data)
         form.is_valid(raise_exception=True)
@@ -336,11 +366,12 @@ def registrations(request, pk):
 def affiliation_state(request, pk, registration_id):
     from .api import VerificationInput, review_membership
     from .purchases import Conflict
-    if not request.user.has_perms(['gestion.change_agreement', 'gestion.view_inquiry']):
-        raise PermissionDenied()
     if not isinstance(request.data, Mapping):
         raise ValidationError('Selecciona una acción de afiliación válida.')
     agreement = Agreement.objects.select_for_update().get(pk=authorized_organization(request.user, pk).pk)
+    staff = request.user.has_perms(['gestion.change_agreement', 'gestion.view_inquiry'])
+    if not staff and not (request.data.get('action') == 'disable' and represents_traditional_agreement(request.user, agreement)):
+        raise PermissionDenied()
     if agreement.has_managed_union:
         raise ValidationError('Gestiona esta afiliación desde el panel del sindicato.')
     row = get_object_or_404(Inquiry.objects.select_for_update(), pk=registration_id, agreement=agreement, kind='registro')

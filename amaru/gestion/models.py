@@ -88,6 +88,16 @@ class Client(models.Model):
         super().save(*args,**kwargs)
     def __str__(self): return f'{self.name} · {self.rut}'
 
+class AccessThrottle(models.Model):
+    key = models.CharField('clave de control', max_length=64, primary_key=True)
+    attempts = models.PositiveSmallIntegerField('intentos', default=0)
+    expires_at = models.DateTimeField('vence el', db_index=True)
+
+    class Meta:
+        verbose_name = 'control temporal de acceso'
+        verbose_name_plural = 'controles temporales de acceso'
+
+
 class ClientRegistration(models.Model):
     """Solicitud privada; una coincidencia de RUT no prueba la identidad."""
     user = models.OneToOneField(settings.AUTH_USER_MODEL, verbose_name='cuenta de usuario', on_delete=models.PROTECT, related_name='client_registration')
@@ -147,7 +157,7 @@ class Prescription(models.Model):
     def status(self): return 'Vigente' if self.valid else 'Vencida'
     def __str__(self): return f'Receta #{self.pk} · {self.client.rut} · {self.status}'
 class Inventory(models.Model):
-    CATEGORY=[('seguridad','Armazones de seguridad'),('armazon','Armazones particulares'),('cristal','Cristales'),('repuesto','Repuestos')]
+    CATEGORY=[('seguridad','Lentes de seguridad'),('armazon','Armazones'),('sol','Lentes de sol'),('cristal','Cristales'),('repuesto','Accesorios y repuestos')]
     name=models.CharField('modelo / descripción',max_length=180)
     category=models.CharField('categoría',max_length=20,choices=CATEGORY)
     quantity=models.PositiveIntegerField('stock disponible',default=0)
@@ -323,6 +333,10 @@ def mining_image_path(instance, filename):
     return f'catalogo-minero/{uuid.uuid4().hex}{Path(filename).suffix.lower()}'
 
 
+def variant_image_path(instance, filename):
+    return f'catalogo-variantes/{instance.product_id}/{uuid.uuid4().hex}{Path(filename).suffix.lower()}'
+
+
 class Product(models.Model):
     """Catálogo público. Las características clínicas siguen en cada cotización/OT."""
     sku=models.CharField('SKU', max_length=60,unique=True)
@@ -369,12 +383,12 @@ class QuoteLine(models.Model):
 
 
 class Inquiry(models.Model):
-    TYPES=[('agenda','Solicitud de atención'),('contacto','Contacto'),('lentes','Orientación de lentes'),('registro','Registro de cliente'),('compra','Solicitud de compra')]
+    TYPES=[('agenda','Solicitud de atención'),('contacto','Contacto'),('presencial','Atención presencial'),('lentes','Orientación de lentes'),('registro','Registro de cliente'),('compra','Solicitud de compra')]
     STATES=[(s,s) for s in ['Nueva','En revisión','Contactada','Cerrada','Cancelada']]
     token=models.UUIDField('referencia de acceso', default=uuid.uuid4,unique=True,editable=False)
     idempotency_key=models.UUIDField('referencia de envío', unique=True)
     source=models.CharField('canal de origen', max_length=10,choices=[('web','Sitio web'),('qr','Código QR')],default='web')
-    origin = models.CharField('origen', max_length=20, choices=ENTRY_ORIGINS, default='web')
+    origin = models.CharField('origen', max_length=20, choices=[*ENTRY_ORIGINS, ('in_person', 'Atención presencial')], default='web')
     privacy_version = models.CharField('versión de la política de privacidad', max_length=24, blank=True)
     privacy_accepted_at = models.DateTimeField('fecha de aceptación de privacidad', null=True, blank=True)
     union_membership = models.OneToOneField('UnionMembership', verbose_name='afiliación sindical', on_delete=models.PROTECT, null=True, blank=True, related_name='registration_inquiry')
@@ -411,6 +425,10 @@ class Inquiry(models.Model):
         verbose_name_plural = 'solicitudes recibidas'
         indexes=[models.Index(fields=['status','created_at'],name='inquiry_status_date'),
                  models.Index(fields=['agreement','origin','kind','created_at'],name='inquiry_org_origin')]
+
+    @property
+    def public_reference(self):
+        return f'AT-{self.pk:06d}'
 
 
 class PurchaseLine(models.Model):
@@ -643,6 +661,7 @@ class ProductVariant(models.Model):
     supplier = models.ForeignKey(Supplier, verbose_name='proveedor', on_delete=models.PROTECT, null=True, blank=True)
     color = models.CharField('color', max_length=80, blank=True)
     size = models.CharField('tamaño', max_length=60, blank=True)
+    image = models.ImageField('fotografía de la variante', upload_to=variant_image_path, storage=private_storage, blank=True)
     active = models.BooleanField('activo', default=True)
     created_at = models.DateTimeField('fecha de creación', auto_now_add=True)
     updated_at = models.DateTimeField('última actualización', auto_now=True)
