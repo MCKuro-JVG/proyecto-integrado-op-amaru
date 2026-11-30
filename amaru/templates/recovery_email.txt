@@ -1,0 +1,5 @@
+Usa este enlace privado para elegir tu nueva contraseña de Ópticas Amaru.
+
+{{ protocol }}://{{ domain }}{% url 'password_reset_confirm' uidb64=uid token=token %}
+
+El enlace vence en una hora. Si no solicitaste el cambio, puedes ignorar este mensaje.

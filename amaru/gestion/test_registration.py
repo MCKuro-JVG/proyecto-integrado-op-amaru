@@ -50,14 +50,14 @@ class ClientRegistrationTests(TestCase):
     def test_new_account_persists_inactive_without_staff_access_until_verified(self):
         result = self.signup(promotions=True, is_staff=True, is_superuser=True, groups=['Administrador'])
         self.assertEqual(result.status_code, 202, result.content)
-        self.assertIn('no envía correos automáticos', result.json()['detail'])
+        self.assertIn('antes de activar tu cuenta', result.json()['detail'])
         row = ClientRegistration.objects.select_related('user').get()
         self.assertEqual((row.rut, row.email, row.phone), ('12345678-5', 'cuenta@example.invalid', '+56900000000'))
         self.assertEqual(row.privacy_version, PRIVACY_VERSION)
         self.assertFalse(row.user.is_active)
         self.assertNotEqual(row.user.password, self.password)
         self.assertTrue(row.user.check_password(self.password))
-        self.assertFalse(Client.objects.exists())
+        self.assertFalse(Client.objects.get(user=row.user).active)
         self.assertEqual(self.sign_in().status_code, 400)
         self.assertEqual(self.review().status_code, 302)
         row.refresh_from_db()
@@ -94,6 +94,14 @@ class ClientRegistrationTests(TestCase):
         self.assertIn('password', result.json())
         self.assertFalse(ClientRegistration.objects.exists())
         self.assertEqual(User.objects.count(), 2)
+
+    def test_field_corrections_do_not_consume_signup_quota(self):
+        for _ in range(12):
+            invalid = self.signup(rut='12.345.678-0')
+            self.assertEqual(invalid.status_code, 400)
+            self.assertEqual(invalid.json()['rut'], ['Ingresa un RUT válido.'])
+        self.assertEqual(self.signup(rut='123456785').status_code, 202)
+        self.assertFalse(Client.objects.get(rut='12345678-5').active)
 
     def test_duplicate_email_rut_and_existing_identifier_return_same_generic_message(self):
         first = self.signup()

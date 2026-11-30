@@ -1,5 +1,6 @@
 """Contratos de la API; los identificadores de archivos privados no son URLs públicas."""
 from django.utils import timezone
+from django.core.exceptions import ValidationError as ModelValidationError
 from rest_framework import serializers
 from .models import *
 from .validators import normalize_rut
@@ -12,7 +13,7 @@ class ClientSerializer(serializers.ModelSerializer):
         read_only_fields=['created_at','updated_at']
     def validate_rut(self,value):
         try: value=normalize_rut(value)
-        except Exception as exc: raise serializers.ValidationError('RUT inválido.') from exc
+        except ModelValidationError as exc: raise serializers.ValidationError('Ingresa un RUT válido.') from exc
         qs=Client.objects.filter(rut=value)
         if self.instance: qs=qs.exclude(pk=self.instance.pk)
         if qs.exists(): raise serializers.ValidationError('El RUT ya está registrado.')
@@ -59,6 +60,9 @@ class ProductSerializer(serializers.ModelSerializer):
         available = [variant.label for variant in variants
                      if variant.active and hasattr(variant, 'stock') and variant.stock.quantity > variant.held]
         data['available_variants'] = available if variants else None
+        data['variant_options'] = [{'label': variant.label, 'color': variant.color, 'size': variant.size,
+            'image_url': f'/api/products/{product.pk}/variant-image/{variant.pk}/' if variant.image else None}
+            for variant in variants if variant.active and variant.label in available]
         data['availability'] = ('available' if available else 'out') if variants else 'review'
         if product.reference_price is not None:
             from .benefits import calculate
@@ -68,6 +72,8 @@ class ProductSerializer(serializers.ModelSerializer):
             data['catalog_benefit'] = benefit.get('name')
         return data
     def validate(self, data):
+        if self.instance and data.get('sku', self.instance.sku) != self.instance.sku:
+            raise serializers.ValidationError({'sku': 'El código del producto se conserva para mantener el historial.'})
         if data.get('direct_checkout', getattr(self.instance, 'direct_checkout', False)) and not data.get('reference_price', getattr(self.instance, 'reference_price', None)):
             raise serializers.ValidationError({'reference_price': 'Configura un precio positivo antes de habilitar el checkout.'})
         model = data.get('model', getattr(self.instance,'model',None))
@@ -198,6 +204,8 @@ class WarrantySerializer(serializers.ModelSerializer):
 
 
 class InquirySerializer(serializers.ModelSerializer):
+    public_reference = serializers.CharField(read_only=True)
+    kind_label = serializers.CharField(source='get_kind_display', read_only=True)
     origin_label = serializers.CharField(source='get_origin_display', read_only=True)
     managed_union = serializers.BooleanField(source='agreement.has_managed_union', read_only=True, default=False)
     agreement_code = serializers.CharField(required=False, allow_blank=True, max_length=24, write_only=True)
@@ -205,12 +213,13 @@ class InquirySerializer(serializers.ModelSerializer):
     website=serializers.CharField(required=False,allow_blank=True,write_only=True,max_length=200)
     class Meta:
         model=Inquiry
-        fields=['id','token','idempotency_key','kind','name','phone','email','service','reason','contact_authorized','day','slot','status','created_at','source','origin','origin_label','registration_rut','client','product','prescription','agreement_code','agreement','agreement_name','managed_union','agreement_role','verification_state','verification_method','verification_note','verified_at','website']
+        fields=['id','token','public_reference','idempotency_key','kind','kind_label','name','phone','email','service','reason','contact_authorized','day','slot','status','created_at','source','origin','origin_label','registration_rut','client','product','prescription','agreement_code','agreement','agreement_name','managed_union','agreement_role','verification_state','verification_method','verification_note','verified_at','website']
         read_only_fields=['token','status','created_at','client','product','prescription','agreement','origin','verification_state','verification_method','verification_note','verified_at']
         extra_kwargs={'idempotency_key':{'validators':[]},'email':{'required':False,'allow_blank':True},'reason':{'trim_whitespace':True}}
     def validate(self,data):
         if data.pop('website',''): raise serializers.ValidationError('No se pudo registrar la solicitud.')
-        if data['kind'] == 'compra': raise serializers.ValidationError('Usa el carrito para solicitar una compra.')
+        if data['kind'] in ('compra', 'presencial'):
+            raise serializers.ValidationError('Envía esta solicitud desde el módulo correspondiente.')
         if data['kind']=='agenda':
             if not data.get('day') or not data.get('slot'): raise serializers.ValidationError('Seleccione fecha y horario.')
             if data['day']<timezone.localdate(): raise serializers.ValidationError('La fecha no puede ser pasada.')
@@ -227,14 +236,14 @@ class InquirySerializer(serializers.ModelSerializer):
         rut=data.get('registration_rut','')
         if data['kind']=='registro':
             try: data['registration_rut']=normalize_rut(rut)
-            except Exception as exc: raise serializers.ValidationError({'registration_rut':'RUT inválido.'}) from exc
+            except ModelValidationError as exc: raise serializers.ValidationError({'registration_rut':'Ingresa un RUT válido.'}) from exc
         elif rut: raise serializers.ValidationError({'registration_rut':'El RUT solo corresponde al registro de cliente.'})
         code = data.pop("agreement_code", "").strip().lower()
         role = data.get("agreement_role", "")
         if code:
             agreement = Agreement.objects.filter(code=code).first()
             if data["kind"] != "registro" or not agreement or not agreement.code_available:
-                raise serializers.ValidationError({"agreement_code": "El convenio no está disponible para este registro."})
+                raise serializers.ValidationError({"agreement_code": "Ingresa un código de convenio válido."})
             if role not in ("titular", "carga") or (role == "carga" and not agreement.allow_dependents):
                 raise serializers.ValidationError({"agreement_role": "Selecciona una calidad permitida para el convenio."})
             data["agreement"] = agreement

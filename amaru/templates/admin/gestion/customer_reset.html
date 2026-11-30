@@ -1,0 +1,17 @@
+{% extends 'admin/base_site.html' %}
+{% block content %}
+<h1>Recuperación de contraseña de cliente</h1>
+<p>{{ client.name }}</p>
+{% if link %}
+<label for="recovery-link">Enlace privado válido por una hora</label>
+<p><input id="recovery-link" size="66" readonly value="{{ link }}"></p>
+<p>Entrega este enlace únicamente a la persona cuya identidad verificaste.</p>
+{% else %}
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<form method="post">{% csrf_token %}
+  <p><label><input type="checkbox" name="verified" value="yes" required> Verifiqué la identidad y el control del correo de la cuenta.</label></p>
+  <button type="submit">Generar enlace privado</button>
+</form>
+{% endif %}
+<p><a href="{% url 'admin:gestion_client_change' client.pk %}">Volver a la ficha</a></p>
+{% endblock %}

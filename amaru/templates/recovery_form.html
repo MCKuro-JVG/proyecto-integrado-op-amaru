@@ -1,0 +1,7 @@
+{% extends 'recovery_base.html' %}
+{% block content %}
+<h1>Recuperar contraseña</h1>
+<p>Ingresa el correo asociado a tu cuenta.</p>
+<form method="post" class="recovery-form">{% csrf_token %}{{ form.as_p }}
+<button class="button primary" type="submit">Solicitar recuperación</button></form>
+{% endblock %}

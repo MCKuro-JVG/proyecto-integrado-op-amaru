@@ -1,0 +1,7 @@
+{% extends 'admin/change_form.html' %}
+{% block object-tools-items %}
+{{ block.super }}
+{% if perms.gestion.change_clientregistration and perms.gestion.view_client and original.active and original.user.is_active and not original.user.is_staff and not original.user.is_superuser %}
+<li><a href="{% url 'admin:gestion_client_reset' original.pk %}">Preparar recuperación de contraseña</a></li>
+{% endif %}
+{% endblock %}

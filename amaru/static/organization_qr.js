@@ -59,7 +59,7 @@ window.AmaruOrganizationQR=function(ctx){
      ['Vigencia',[organization.starts_on,organization.ends_on].filter(Boolean).join(' a ')||'Sin fechas definidas'],
      ['Beneficios vigentes',organization.benefit_count]].filter(([,value])=>value!=null)
      .map(([label,value])=>'<div><dt>'+esc(label)+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl>'+
-    '<div class="actions">'+(organization.available&&(organization.can_edit_workers||organization.can_register_union_workers)?action('Registrar trabajador','register',id):'')+
+    '<div class="actions">'+(organization.available&&(organization.can_edit_workers||organization.can_register_traditional_workers||organization.can_register_union_workers)?action('Registrar trabajador','register',id):'')+
     (organization.can_view_benefits?link('Consultar beneficios','beneficios.html?agreement='+id):'')+
     '<a class="button soft" href="#qr-cards">Ver códigos QR</a><a class="button soft" href="#organization-workers">Ver trabajadores</a></div>')+
    (!organization.available?note('La organización no está habilitada o vigente. Ninguno de estos QR admite envíos mientras continúe en ese estado.'):'');
@@ -146,7 +146,7 @@ window.AmaruOrganizationQR=function(ctx){
   else if(b.dataset.op==='orgqr-detail'){
    const r=screen.querySelector('[data-org-roster]')._rows.find(r=>String(r.id)===id);
    const operation={pendiente:'verify',aprobada:'disable',inactiva:'reactivate'}[r.state];
-   let actions=organization.can_edit_workers&&operation?action(
+   let actions=operation&&(organization.can_edit_workers||operation==='disable'&&organization.can_register_traditional_workers)?action(
     {verify:'Validar trabajador',disable:'Desactivar afiliación',reactivate:'Reactivar afiliación'}[operation],
     'affiliation',r.id+':'+operation):'';
    if(organization.can_manage_union_workers&&r.state==='pending'&&r.accepted_at)

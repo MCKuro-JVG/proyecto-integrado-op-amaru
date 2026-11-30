@@ -60,8 +60,9 @@ class APITests(TestCase):
         self.assertEqual(secure.post('/api/logout/',{},content_type='application/json',HTTP_X_CSRFTOKEN=r.json()['csrf']).status_code,200)
     def test_login_rate_limit(self):
         guest=HTTPClient()
-        for _ in range(10):self.assertEqual(guest.post('/api/login/',{'username':'bad','password':'bad'},content_type='application/json').status_code,400)
-        self.assertEqual(guest.post('/api/login/',{},content_type='application/json').status_code,429)
+        credentials={'username':'bad','password':'bad'}
+        for status in (400, 400, 429, 429):
+            self.assertEqual(guest.post('/api/login/',credentials,content_type='application/json').status_code,status)
     def test_register_search_update_and_deactivate_client(self):
         r=self.post('clients/',{'rut':'11.111.111-1','name':'Nuevo ficticio','phone':'00000000','email':'new@example.invalid','category':'particular','consent':True})
         self.assertEqual(r.status_code,201,r.content);pk=r.json()['id']
