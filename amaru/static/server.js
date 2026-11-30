@@ -15,7 +15,7 @@ const secondaryActions=new Set(['reload','logout','commerce-bank','commerce-canc
 const btn=(label,action,id='')=>`<button class="button ${compactActions.has(action)?'soft compact':secondaryActions.has(action)?'soft':'primary'}" type="button" data-op="${action}" data-id="${esc(id)}">${label}</button>`;
 const link=(text,url)=>`<a class="button soft" href="${esc(url)}">${text}</a>`;
 const note=t=>`<div class="notice">${esc(t)}</div>`;
-const head=(title,description='')=>`<div class="page-heading"><div><div class="eyebrow">Ópticas Amaru · Aplicación académica</div><h1>${esc(title)}</h1><p>${esc(description)}</p></div></div>`;
+const head=(title,description='')=>`<div class="page-heading"><div><div class="eyebrow">Ópticas Amaru</div><h1>${esc(title)}</h1>${description?'<p>'+esc(description)+'</p>':''}</div></div>`;
 const panel=(title,body)=>`<section class="panel"><div class="panel-head"><h2>${esc(title)}</h2></div><div class="panel-body">${body}</div></section>`;
 const input=(key,label,type='text',value='',attrs='required')=>`<div class="field"><label for="${key}">${label}</label><input id="${key}" name="${key}" type="${type}" value="${esc(value)}" ${attrs}></div>`;
 const select=(key,label,options,value='')=>`<div class="field"><label for="${key}">${label}</label><select name="${key}" id="${key}">${options.map(o=>{const [v,t]=Array.isArray(o)?o:[o,o];return `<option value="${esc(v)}" ${String(v)===String(value)?'selected':''}>${esc(t)}</option>`;}).join('')}</select></div>`;
@@ -23,7 +23,7 @@ const area=(key,label,value='')=>`<div class="field wide"><label for="${key}">${
 const check=(key,label)=>`<label class="check"><input type="checkbox" name="${key}">${label}</label>`;
 const form=(id,body,label='Guardar en el servidor')=>`<form data-form="${id}"><div class="form-grid">${body}</div><div class="form-actions"><button class="button primary" type="submit">${label}</button></div><p class="form-feedback" role="status"></p></form>`;
 const badge=s=>`<span class="badge ${s==='Entregada'?'green':'amber'}">${esc(s)}</span>`;
-const table=(headers,rows)=>rows.length?`<div class="table-wrap"><table><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map((c,i)=>`<td data-label="${headers[i]}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:'<div class="empty">Todavía no hay registros. Los datos de la demostración anterior no se importan automáticamente.</div>';
+const table=(headers,rows)=>rows.length?`<div class="table-wrap"><table><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map((c,i)=>`<td data-label="${headers[i]}">${c}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`:'<div class="empty">Todavía no hay registros</div>';
 const currency=v=>Number(v).toLocaleString('es-CL',{style:'currency',currency:'CLP',maximumFractionDigits:0});
 const date=v=>v?new Date(v.length===10?v+'T12:00:00':v).toLocaleString('es-CL'):'—';
 function message(t){const n=document.querySelector('.toast');n.hidden=false;n.textContent=t;setTimeout(()=>n.hidden=true,6000);}
@@ -37,7 +37,11 @@ async function api(path,options={}){
  try{r=await fetch('/api/'+path,{...options,headers,credentials:'same-origin',signal:controller.signal});body=r.headers.get('content-type')?.includes('json')?await r.json():null;}
  catch(err){throw new Error(err.name==='AbortError'?'El servidor tarda en responder. Revisa el listado antes de repetir el registro.':'No pudimos conectar con el servidor. Conservamos tus datos para reintentar.');}
  finally{clearTimeout(deadline);}
- if(!r.ok){const failure=new Error(body?Object.entries(body).map(([k,v])=>(k==='detail'?'':k+': ')+(Array.isArray(v)?v.join(' '):typeof v==='object'?JSON.stringify(v):v)).join(' '):'El servidor no pudo completar la operación ('+r.status+').');failure.status=r.status;throw failure;}
+ if(!r.ok){
+  const flatten=value=>typeof value==='string'?[value]:value&&typeof value==='object'?Object.values(value).flatMap(flatten):[];
+  const failure=new Error(flatten(body).join(' ')||'No fue posible completar la operación.');
+  failure.status=r.status;failure.fields=body;throw failure;
+ }
  return body;
 }
 async function list(path){return api(path+(path.includes('?')?'&':'?')+'page='+(params.get('pagina')||1));}
@@ -46,7 +50,13 @@ function pages(result){return `<p>${esc(result.count)} registros · Página ${es
 
 const commercial=window.AmaruCommercial({api,esc,head,panel,input,select,area,check,form,table,btn,link,note,currency,date,dialog,close,message,has,screen,params,pages,list,get session(){return session;}});
 const organizationQR=window.AmaruOrganizationQR({api,esc,head,panel,input,select,check,form,table,btn,link,note,dialog,message,screen,params,date,mountAppointmentCalendar,invitationDialog,get session(){return session;}});
-document.addEventListener('invalid',event=>{const f=event.target.form;if(!f?.dataset.form)return;const feedback=f.querySelector('.form-feedback');if(feedback)feedback.textContent='Revisa el campo '+(f.querySelector('label[for="'+event.target.id+'"]')?.textContent||event.target.name)+'.';},true);
+document.addEventListener('invalid',event=>{
+ const f=event.target.form;if(!f?.dataset.form)return;
+ const label=[...event.target.labels||[]].map(item=>item.textContent.trim()).find(Boolean);
+ const feedback=f.querySelector('.form-feedback');
+ if(feedback)feedback.textContent=event.target.validity.valueMissing?(label?'Completa «'+label+'».':'Completa este campo.'):
+  event.target.type==='email'?'Ingresa un correo válido.':label?'Revisa «'+label+'».':'Revisa este campo.';
+},true);
 const registrationLink='<p class="signup-link"><a href="/app/registro.html">¿No tienes una cuenta? Regístrate aquí.</a></p>';
 async function renderRegistration(){
  if(session.authenticated){screen.innerHTML=head('Tu sesión está activa')+link('Ir a mis pedidos','consulta.html');return;}
@@ -57,18 +67,18 @@ async function renderRegistration(){
   input('rut','RUT','text','','required maxlength="18" placeholder="12.345.678-5"')+
   input('email','Correo electrónico','email','','required maxlength="150" autocomplete="email"')+
   input('phone','Número de teléfono','tel','','required maxlength="30" autocomplete="tel" placeholder="+56 9 …"')+
-  input('password','Contraseña','password','','required maxlength="128" autocomplete="new-password" aria-describedby="signup-password-help"')+
+  input('password','Contraseña','password','','required maxlength="128" autocomplete="new-password"')+
   input('password_confirmation','Confirmar contraseña','password','','required maxlength="128" autocomplete="new-password"')+
-  '<p id="signup-password-help" class="wide">Elige una contraseña difícil de adivinar, distinta a tu nombre y correo.</p>'+
-  '<label class="check wide"><input type="checkbox" name="privacy" required><span>Acepto la <a href="privacidad.html" target="_blank" rel="noopener">política de privacidad</a> (se abre en otra pestaña).</span></label>'+
+  '<label class="check wide"><input type="checkbox" name="privacy" required><span>Acepto la <a href="privacidad.html" target="_blank" rel="noopener">política de privacidad</a>.</span></label>'+
   '<label class="check wide"><input type="checkbox" name="promotions">Autorizo recibir promociones (opcional).</label>'+
   '<div class="signup-trap" aria-hidden="true"><label for="signup-website">Sitio web (dejar vacío)</label><input id="signup-website" name="website" tabindex="-1" autocomplete="off"></div>'+
   `<input type="hidden" name="challenge" value="${esc(setup.challenge)}"><input type="hidden" name="privacy_version" value="${esc(setup.privacy_version)}">`,
   'Crear mi cuenta')+link('Volver a Iniciar sesión','consulta.html'))+
- note('Una persona autorizada verificará tu correo y tu identidad antes de activar la cuenta.');
+ note('Nuestro equipo verificará tus datos antes de activar tu cuenta.');
+ screen.querySelector('[data-form=register]').dataset.readyAt=Date.now()+2100;
 }
 function renderPrivacy(){
- screen.innerHTML=head('Política de privacidad del registro','Versión académica · academica-1')+panel('Uso de los datos',
+ screen.innerHTML=head('Política de privacidad del registro')+panel('Uso de los datos',
   '<p>Ópticas Amaru usa tu nombre, RUT y datos de contacto para revisar tu solicitud, verificar tu identidad y administrar tu cuenta. Una ficha existente solo puede vincularse después de la verificación.</p>'+
   '<p>Las solicitudes de registro son privadas. La contraseña se guarda mediante un hash y no puede consultarse desde el sistema. La autorización de promociones es opcional y no condiciona la creación de la cuenta.</p>'+
   '<p>Para revisar, corregir o retirar los datos de la cuenta, solicita ayuda al personal autorizado de la óptica. Esta es una demostración académica: usa solo datos ficticios y no ingreses antecedentes clínicos reales.</p>'+
@@ -78,15 +88,21 @@ async function renderMyAccount(){
  const data=await api('my-account/');
  const rows=data.inquiries.map(r=>[esc(r.reference),esc(r.kind),esc(date(r.created_at)),badge(r.status),r.checkout_url?link('Consultar revisión y pago',r.checkout_url):'']);
  return panel('Mis solicitudes',rows.length?table(['Referencia','Tipo','Fecha','Estado','Acción'],rows):note('Aún no tienes solicitudes enviadas desde esta cuenta.'))+
-  panel('Mi convenio',note(data.agreement?'Convenio vigente y validado: '+data.agreement:'No tienes un convenio vigente y validado.')+
+  ((data.agreement||data.memberships.length)?panel('Mi convenio',note(data.agreement?'Convenio vigente y validado: '+data.agreement:'No tienes un convenio vigente y validado.')+
   (data.memberships||[]).map(row=>`<p>${esc(row.organization)} · ${esc(unionStates[row.state])} · ${row.available?'Vigente':'Sin beneficios vigentes'}</p>`).join('')+
-  (session.mining?link('Catálogo de lentes mineros','catalogo.html?scope=mining'):''))+
- panel('Mis cotizaciones',table(['Folio','Monto','Estado'],(data.quotes||[]).map(q=>[esc(q.folio),currency(q.amount),q.approved?'Aprobada':'En revisión'])))+
+  (session.mining?link('Catálogo de lentes mineros','catalogo.html?scope=mining'):'')):'')+
+ '<div id="mis-cotizaciones">'+panel('Mis cotizaciones',table(['Folio','Monto','Estado'],(data.quotes||[]).map(q=>[esc(q.folio),currency(q.amount),q.approved?'Aprobada':'En revisión'])))+'</div>'+
   panel('Mis recetas',form('account-recipe',input('issued_on','Fecha de emisión','date')+
    input('file','Receta privada (JPG, PNG o PDF)','file','','required accept=".jpg,.jpeg,.png,.pdf"'),'Guardar receta privada'));
 }
 
-function loginForm(){screen.innerHTML='<div class="brand-feature brand-feature--auth"><img class="institutional-logo" src="/static/interfaz/img/logo-amaru-oficial.png" width="220" height="113" alt="Óptica Amaru · Tu Visión, Tu Imagen"></div>'+head('Acceso a Ópticas Amaru','Ingresa con tu usuario o con el correo de tu cuenta activada.')+panel('Autenticación',form('login',input('username','Usuario o correo','text','','required autocomplete="username"')+input('password','Contraseña','password','','required autocomplete="current-password"'),'Iniciar sesión')+registrationLink);}
+function loginFields(){return form('login',input('username','Usuario o correo','text','','required autocomplete="username"')+
+ input('password','Contraseña','password','','required autocomplete="current-password"'),'Iniciar sesión');}
+function loginForm({representative=false}={}){
+ screen.innerHTML='<div class="brand-feature brand-feature--auth"><img class="institutional-logo" src="/static/interfaz/img/logo-amaru-oficial.png" width="220" height="113" alt="Óptica Amaru · Tu Visión, Tu Imagen"></div>'+
+  head(representative?'Acceso de representantes':'Iniciar sesión',representative?'Ingresa con la cuenta autorizada para tu organización.':'Ingresa con tu usuario o correo.')+
+  panel('Acceso a tu cuenta',loginFields()+'<p><a href="/recuperar/">¿Olvidaste tu contraseña?</a></p>'+(representative?'':registrationLink));
+}
 function error(e){screen.innerHTML=head('No se pudo cargar esta sección')+note(e.message)+btn('Reintentar','reload');}
 
 const unionStates={pending:'Pendiente',active:'Activo',inactive:'Inactivo',suspended:'Suspendido'};
@@ -212,15 +228,17 @@ function showPickupValidation(){
  '','Buscar orden'));
 }
 
-function actionButtons(){return '<div class="actions">'+link('Mis pagos y comprobantes','pagos.html')+link('Mis beneficios','mis_beneficios.html')+'</div>';}
 async function render(){
  try{
  const publicPages=['index','catalogo','formulario_remoto','producto','carrito','portal_convenios','registro','privacidad','invitacion','registro_trabajador','consulta_convenio'];
- if(!publicPages.includes(page)&&!session.authenticated){loginForm();return;}
+ if(!publicPages.includes(page)&&!session.authenticated){loginForm({representative:['representante','sindicato'].includes(page)});return;}
  if(!publicPages.includes(page)&&!['consulta','recepcion','documentos','representante','sindicato','sindicatos','retiro','pagos','mis_beneficios','qr_organizacion'].includes(page)&&!session.permissions.some(p=>p.startsWith('gestion.view_'))){screen.innerHTML=head('Acceso restringido')+link('Ir a mis pedidos','consulta.html');return;}
  if(page==='index')await renderStorefront();
  else if(page==='registro')await renderRegistration();
- else if(page==='registro_trabajador')await organizationQR.publicPage('worker');
+ else if(page==='registro_trabajador'){
+  if(params.has('qr'))await organizationQR.publicPage('worker');
+  else await renderManualWorker();
+ }
  else if(page==='consulta_convenio')await organizationQR.publicPage('inquiry');
  else if(page==='qr_organizacion')await organizationQR.managePage(params.get('organizacion'));
  else if(page==='privacidad')renderPrivacy();
@@ -236,37 +254,55 @@ async function render(){
  else if(page==='convenios')await renderAgreements();
  else if(page==='beneficios')await commercial.benefitsPage();
  else if(page==='mis_beneficios')await commercial.benefitsPage(true);
- else if(page==='pagos')await commercial.paymentsPage();
+ else if(page==='pagos'){
+  if(!has('view_transferpayment')&&!session.client_active)screen.innerHTML=head('Mis pagos')+accountStatus();
+  else await commercial.paymentsPage();
+ }
  else if(page==='inventario')await commercial.inventoryPage();
  else if(page==='formulario_remoto')await requestForm();
  else if(page==='consulta'){
- const data=await list('orders/');screen.innerHTML=head('Mis pedidos','El servidor limita los registros a tu cuenta autenticada.')+actionButtons()+ordersTable(data.results,true)+pages(data);
- if(session.client_id&&!has('view_order')){
-  try{screen.insertAdjacentHTML('beforeend',await commercial.myPayments()+await renderMyAccount());}
-  catch(e){screen.insertAdjacentHTML('beforeend',note(e.message));}
- }
+ await renderCustomerOrders();
  }
  else if(page==='dashboard'){
  await renderStaffSummary();
  }
  else if(page==='detalle_cliente'){
  const c=await api('clients/'+params.get('cliente')+'/');screen.innerHTML=head(c.name,c.rut)+panel('Ficha de cliente',`<p>${esc(c.phone)} · ${esc(c.email)}</p><p>${esc(c.category)} · Contacto posventa: ${c.consent?'Autorizado':'No autorizado'}</p><p>Estado: ${c.active?'Activo':'Inactivo'}</p>`+btn('Editar ficha','client-edit',c.id)) +link('Clientes','clientes.html');
-  if(has('view_agreement')){const a=await api('clients/'+c.id+'/agreement/');screen.innerHTML+=panel('Atención por convenio',note(a.agreement?`${a.agreement} · ${a.available?'Vigente':'Fuera de vigencia'} · ${a.verified?(a.role==='carga'?'Carga validada':'Titular validado'):'Sin validación registrada'}`:'Sin convenio asociado.')+(a.pending?note('Tiene una solicitud de pertenencia pendiente.'):'')+(has('view_inquiry')?link('Revisar solicitudes','solicitudes.html'):'')+(has('add_request')?btn('Registrar atención presencial','agreement-visit',c.id):''));}
+  if(c.active&&has('add_request'))screen.innerHTML+=panel('Atención particular',btn('Registrar atención presencial particular','particular-visit',c.id));
+  if(c.active&&has('view_agreement')){
+   const a=await api('clients/'+c.id+'/agreement/');
+   if(a.available&&a.verified)screen.innerHTML+=panel('Atención por convenio',note(a.agreement+' · '+(a.role==='carga'?'Carga familiar validada':'Titular validado'))+
+    (has('add_request')?btn('Registrar atención presencial por convenio','agreement-visit',c.id):''));
+  }
  }
  else if(page==='recepcion'&&params.get('pedido'))await delivery();
  else if(endpoints[page])await modulePage();
  else screen.innerHTML=head('Módulo no disponible');
  }catch(e){error(e);}finally{document.documentElement.dataset.amaruReady='true';}
 }
-const categories=[['seguridad','Armazones de seguridad'],['armazon','Armazones particulares'],['cristal','Cristales'],['repuesto','Repuestos']];
-const storeImage=(name)=>'/static/interfaz/img/demo-'+name+'.webp';
+function accountStatus(){return note('Tu cuenta aún no tiene una ficha habilitada para comprar. Contacta con Ópticas Amaru para revisar la activación.')+
+ link('Contactar con Ópticas Amaru','formulario_remoto.html?tipo=contacto');}
+
+async function renderCustomerOrders(){
+ if(params.get('vista')==='perfil'){
+  screen.innerHTML=head('Mi perfil',session.display_name)+link('Cambiar contraseña','/mi-cuenta/contrasena/')+
+   (session.client_active?await renderMyAccount():accountStatus());
+  if(location.hash==='#mis-cotizaciones')screen.querySelector('#mis-cotizaciones')?.scrollIntoView();
+  return;
+ }
+ const data=await list('orders/');
+ screen.innerHTML=head('Mis pedidos')+ordersTable(data.results,true)+(data.count?pages(data):'');
+ if(session.client_active&&!has('view_order'))screen.insertAdjacentHTML('beforeend',await commercial.myPayments()+await renderMyAccount());
+}
+const categories=[['armazon','Armazones'],['sol','Lentes de sol'],['seguridad','Lentes de seguridad'],['cristal','Cristales'],['repuesto','Accesorios y repuestos']];
+const storeImage=(name)=>'/static/interfaz/img/foto-'+name+'.webp';
 const opticalCategories=[
  ['armazon','Armazones','opticos'],['sol','Lentes de sol','sol'],['seguridad','Lentes de seguridad','seguridad'],
  ['repuesto','Accesorios','accesorios']
 ];
 function catalogPrice(product){
  if(product.reference_price==null)return '<p class="store-price">Precio por confirmar</p>';
- const discount=Number(product.catalog_price)<Number(product.reference_price);
+ const discount=product.catalog_price!=null&&Number(product.catalog_price)<Number(product.reference_price);
  return '<p class="store-price">'+(discount?'<del>'+currency(product.reference_price)+'</del> ':'')+
   '<strong>'+currency(discount?product.catalog_price:product.reference_price)+'</strong></p>'+
   (discount?'<p class="store-benefit">'+esc(product.catalog_benefit)+' · Precio referencial con beneficio</p>':'');
@@ -275,37 +311,38 @@ function catalogCard(product, featured=false){
  const category=opticalCategories.find(([value])=>value===product.category);
  const image=product.image_url||storeImage(category?.[2]||'opticos');
  const details='producto.html?id='+product.id;
- const availability={available:'Disponible',out:'Agotado',review:'Disponibilidad por confirmar'}[product.availability]||'Disponibilidad por confirmar';
- return `<article class="store-product"><a class="store-product-media" href="${details}" aria-label="Ver ${esc(product.name)}">
-  <img width="440" height="440" loading="lazy" decoding="async" src="${esc(image)}" alt="${esc(product.image_url?product.name:'Imagen ilustrativa de la categoría')}">
+ const availability=stockLabel(product),title=productTitle(product);
+ return `<article class="store-product"><a class="store-product-media" href="${details}" aria-label="Ver ${esc(title)}">
+  <img width="440" height="440" loading="lazy" decoding="async" src="${esc(image)}" alt="${esc(product.image_url?title:'Imagen ilustrativa de la categoría')}">
   ${product.image_url?'':'<small>Imagen ilustrativa</small>'}</a><div class="store-product-content">
-  <p class="store-product-category">${esc([product.brand_name,product.model_name].filter(Boolean).join(' · ')||product.stock_category_name||category?.[1]||'Óptica')}</p>
-  <h3><a href="${details}">${esc(product.name)}</a></h3>${catalogPrice(product)}
-  <div class="store-tags"><span class="store-tag ${product.availability==='out'?'store-tag-muted':''}">${availability}</span>${product.requires_prescription?'<span class="store-tag store-tag-muted">Requiere receta</span>':''}</div>
+  <p class="store-product-category">${esc([product.sku,product.brand_name,product.model_name].filter(Boolean).join(' · '))}</p>
+  <h3><a href="${details}">${esc(title)}</a></h3>${catalogPrice(product)}
+  <div class="store-tags"><span class="store-tag ${product.availability==='out'?'store-tag-muted':''}">${availability}</span>${sampleProduct(product)?'<span class="store-tag store-tag-muted">Artículo de muestra</span>':''}${product.requires_prescription?'<span class="store-tag store-tag-muted">Requiere receta</span>':''}</div>
   <div class="actions">${link('Ver detalles',details)}${!featured&&product.availability!=='out'?link('Agregar al carrito',details+'#seleccion'):''}</div></div></article>`;
 }
+function sampleProduct(product){return product?.sku?.startsWith('DEMO-');}
+function productTitle(product){return sampleProduct(product)?product.name.replace(/^DEMO\s*·\s*/u,''):product?.name||'Producto no disponible';}
+function stockLabel(product){return {available:'Disponible',out:'No disponible',review:'Consultar en la óptica'}[product.availability]||'Consultar en la óptica';}
 async function renderStorefront(){
  screen.classList.add('storefront');
  screen.innerHTML=`<section class="store-hero"><div class="store-hero-copy">
   <img class="store-hero-logo" src="/static/interfaz/img/logo-amaru-oficial.png" width="212" height="109" alt="Óptica Amaru">
   <h1>Lentes para<br>cada día.</h1><p>Encuentra tu próximo armazón, revisa tus beneficios y agenda atención con Ópticas Amaru.</p>
   <div class="actions"><a class="button primary" href="catalogo.html">Explorar catálogo</a>${link('Agendar atención','formulario_remoto.html')}</div>
-  </div><figure><img src="${storeImage('hero')}" width="510" height="510" fetchpriority="high" alt="Armazón color carey sobre piedra cálida"><figcaption>Imagen de demostración</figcaption></figure></section>
-  <section class="store-section" aria-labelledby="store-categories"><div class="store-section-heading"><h2 id="store-categories">Encuentra lo que buscas</h2>${link('Ver catálogo','catalogo.html')}</div>
-  <div class="store-categories">${opticalCategories.map(([value,label,photo])=>`<a href="catalogo.html?${value==='sol'?'q='+encodeURIComponent(label):'category='+value}"><img src="${storeImage(photo)}" loading="lazy" decoding="async" width="440" height="440" alt=""><span>${label} <b aria-hidden="true">↗</b></span></a>`).join('')}</div>
+  </div><figure><img src="${storeImage('hero')}" width="510" height="510" fetchpriority="high" alt="Armazón óptico"><figcaption>Imagen ilustrativa</figcaption></figure></section>
+  <section class="store-section" aria-labelledby="store-categories"><div class="store-section-heading"><h2 id="store-categories">Encuentra lo que buscas</h2></div>
+  <div class="store-categories">${opticalCategories.map(([value,label,photo])=>`<a href="catalogo.html?category=${value}"><img src="${storeImage(photo)}" loading="lazy" decoding="async" width="440" height="440" alt=""><span>${label} <b aria-hidden="true">↗</b></span></a>`).join('')}</div>
   <p class="store-caption">Fotografías ilustrativas de categorías.</p></section>
   <div data-store-featured></div>
-  <section class="store-service"><img src="${storeImage('atencion')}" width="440" height="440" loading="lazy" decoding="async" alt="Ilustración de un ajuste de armazón">
-  <div><h2>Atención que parte contigo</h2><p>Agenda una visita o solicita orientación sobre lentes, recetas y cuidado de tus armazones.</p>${link('Solicitar atención','formulario_remoto.html')}</div></section>
   <section class="store-agreements"><div><h2>Convenios para tu organización</h2><p>Revisa tu afiliación y las condiciones vigentes para titulares y cargas familiares.</p></div>
   <div class="actions">${link('Consultar convenios','portal_convenios.html')}${session.mining?link('Ver lentes mineros','catalogo.html?scope=mining'):''}</div></section>
-  <footer class="store-footer"><div><strong>Ópticas Amaru</strong><p>Catálogo y atención en línea</p></div><nav aria-label="Enlaces al pie de página">${link('Mis pedidos','consulta.html')}${link('Privacidad','privacidad.html')}${link('Contacto','formulario_remoto.html?tipo=contacto')}</nav></footer>`;
+  <footer class="store-footer"><div><strong>Ópticas Amaru</strong><p>Catálogo y atención en línea</p></div><a href="/static/interfaz/img/creditos-fotograficos.txt">Créditos de fotografías</a></footer>`;
  const featured=screen.querySelector('[data-store-featured]');
  try{
   const data=await api('products/?featured=1');
   if(!data.results.length)return;
   featured.innerHTML=`<section class="store-section" aria-labelledby="store-featured"><div class="store-section-heading">
-   <h2 id="store-featured">Explora el catálogo</h2><div class="actions"><button class="button soft" type="button" data-store-slide="-1" aria-label="Productos anteriores">←</button>
+   <h2 id="store-featured">Productos destacados</h2><div class="actions"><button class="button soft" type="button" data-store-slide="-1" aria-label="Productos anteriores">←</button>
    <button class="button soft" type="button" data-store-slide="1" aria-label="Productos siguientes">→</button></div></div>
    <div class="store-slider" tabindex="0" role="region" aria-label="Productos destacados">${data.results.map(p=>catalogCard(p,true)).join('')}</div></section>`;
   const track=featured.querySelector('.store-slider');
@@ -325,9 +362,11 @@ async function renderCatalog(){
  const manage=params.get('gestion')==='1'&&has('view_product');
  const mining=params.get('scope')==='mining'&&!manage;
  const query=new URLSearchParams([...params].filter(([key])=>['q','category','scope','stock_category'].includes(key)));
- const [data,stockCategories]=await Promise.all([list((manage?'catalog-management/':'products/')+'?'+query),api('stock-categories/')]);
+ const data=await list((manage?'catalog-management/':'products/')+'?'+query);
+ const view=manage?'?gestion=1':mining?'?scope=mining':'';
  const filters=form('catalog-filter',input('q','Buscar por nombre o código','search',params.get('q')||'','')+
-   select('category','Tipo de producto',[['','Todos'],...categories],params.get('category')||'')+select('stock_category','Categoría del catálogo',[['','Todas'],...stockCategories.results.map(c=>[c.id,c.name])],params.get('stock_category')||''),'Buscar');
+   select('category','Categoría',[['','Todas'],...categories],params.get('category')||''),'Buscar')
+   .replace('</div><p class="form-feedback"',link('Limpiar filtros','catalogo.html'+view)+'</div><p class="form-feedback"');
  const navigation=manage?link('Vista pública','catalogo.html'):has('view_product')?link('Administrar catálogo','catalogo.html?gestion=1'):'';
  const create=manage&&has('add_product')?btn('Nuevo producto','product-new'):'';
  const cards=data.results.map(p=>!manage?catalogCard(p):panel(p.name,
@@ -338,8 +377,8 @@ async function renderCatalog(){
   ${p.reference_price!==null?`<p>Referencia académica: ${currency(p.reference_price)}</p>`:''}
   <p>${p.active?'Visible en el catálogo':'Producto desactivado'}</p>`+
   (manage?(has('change_product')?btn('Editar producto','product-edit',p.id):''):link('Ver producto','producto.html?id='+p.id)+link('Consultar','formulario_remoto.html?tipo=contacto'))));
- screen.innerHTML=head(manage?'Administración de catálogo':mining?'Catálogo de lentes mineros':'Productos y servicios','Catálogo académico con productos de prueba.')+
-  navigation+create+(session.mining?link(mining?'Catálogo general':'Catálogo de lentes mineros',mining?'catalogo.html':'catalogo.html?scope=mining'):'')+link('Ver carrito','carrito.html')+filters+`<div class="${manage?'cards':'store-catalog'}">${cards.join('')||note('No se encontraron productos.')}</div>`+pages(data);
+ screen.innerHTML=head(manage?'Administración de catálogo':mining?'Catálogo de lentes mineros':'Catálogo')+
+  navigation+create+(session.mining?link(mining?'Catálogo general':'Catálogo de lentes mineros',mining?'catalogo.html':'catalogo.html?scope=mining'):'')+filters+`<div class="${manage?'cards':'store-catalog'}">${cards.join('')||note('No se encontraron productos.')}</div>`+pages(data);
 }
 async function productRequestForm(id){
  if(!session.authenticated){
@@ -359,7 +398,7 @@ async function productRequestForm(id){
 async function productForm(id){
  const [p,brands,models,dynamicCategories]=await Promise.all([id?api('catalog-management/'+id+'/'):Promise.resolve({}),api('brands/'),api('product-models/'),api('stock-categories/')]);
  dialog(id?'Editar producto':'Nuevo producto',form('product',
-  `<input type="hidden" name="id" value="${esc(id||'')}">`+input('sku','Código SKU','text',p.sku)+
+  `<input type="hidden" name="id" value="${esc(id||'')}">`+input('sku','Código del producto','text',p.sku,id?'readonly':'required maxlength="60" placeholder="ARM-001"')+
   input('name','Nombre','text',p.name)+select('category','Categoría',categories,p.category)+area('description','Descripción',p.description)+
   input('variants','Variantes separadas por coma','text',(p.variants||[]).join(', '),'maxlength="1600"')+input('lens_type','Tipo de lente','text',p.lens_type,'')+input('crystal','Cristal','text',p.crystal,'')+
   input('treatments','Tratamientos','text',p.treatments,'')+input('color','Color','text',p.color,'')+
@@ -402,17 +441,19 @@ async function renderAgreements(){
  const management=has('change_agreement');
  const reviewLink=has('view_inquiry')?link('Revisar pendientes','solicitudes.html?verification=pendiente'):'';
  const rows=result.results.map(a=>{
-  let actions=link('Trabajadores registrados','qr_organizacion.html?organizacion='+a.id+'&vista=trabajadores#organization-workers');
-  actions+=link('Códigos QR de atención','qr_organizacion.html?organizacion='+a.id);
-   if(has('view_agreementbenefit'))actions+=link('Beneficios','beneficios.html?agreement='+a.id);
+  const base='qr_organizacion.html?organizacion='+a.id;
+  let actions=link('Trabajadores registrados',base+'&vista=trabajadores#organization-workers');
+  if(has('view_agreementbenefit'))actions+=link('Beneficios','beneficios.html?agreement='+a.id);
+  let secondary=link('Códigos QR de atención',base);
   if(management){
-   actions+=btn('Editar convenio','agreement-edit',a.id)+btn(a.code?'Administrar código':'Generar código','agreement-code',a.id);
-   if(a.code_available&&a.code)actions+=btn('Copiar código','qr-copy',a.code);
-   if(a.active)actions+=btn('Desactivar convenio','agreement-disable',a.id);
+   secondary+=btn('Editar convenio','agreement-edit',a.id)+btn(a.code?'Administrar código':'Generar código','agreement-code',a.id);
+   if(a.code_available&&a.code)secondary+=btn('Copiar código','qr-copy',a.code);
+   if(a.active)secondary+=btn('Desactivar convenio','agreement-disable',a.id);
   }
   const code=a.code_available?'Código disponible':a.code_enabled?'Código no disponible':'Código desactivado o revocado';
   return [esc(a.name),esc(a.code||(management?'Sin código':'—'))+'<br><small>'+esc(code)+'</small>',
-   esc([a.starts_on,a.ends_on].filter(Boolean).join(' a ')||'Sin fechas definidas'),agreementStatus(a),'<div class="actions">'+actions+'</div>'];
+   esc([a.starts_on,a.ends_on].filter(Boolean).join(' a ')||'Sin fechas definidas'),agreementStatus(a),'<div class="actions">'+actions+
+    '</div><details class="agreement-actions"><summary>Más acciones</summary><div class="actions">'+secondary+'</div></details>'];
  });
  screen.innerHTML=head('Convenios','Organizaciones que reciben un código y solicitan validaciones individuales.')+
   '<div class="actions section-actions">'+(has('add_agreement')?btn('Nuevo convenio','agreement-new'):'')+reviewLink+
@@ -462,16 +503,31 @@ async function agreementForm(id){
   select('active','Estado',[['true','Activo'],['false','Inactivo']],String(a.active??true))));
 }
 function renderMembershipPortal(){
- screen.innerHTML=head('Convenios','Orientación para titulares y cargas familiares de organizaciones con convenio.')+
+ screen.innerHTML=head('Convenios','Registro para titulares y cargas familiares.')+
   panel('Solicita tu validación',note('Utiliza el código que te entregó tu organización o abre su enlace escaneando el QR con la cámara del teléfono. La óptica revisará la pertenencia.')+
    form('membership-start',input('code','Código de organización','text','','required maxlength="24"'),'Continuar al registro')+
-   link('Solicitar atención','formulario_remoto.html')+link('Panel del Sindicato','sindicato.html')+link('Acceso de representantes','representante.html'))+
-  panel('Consulta tu estado',form('membership-status',input('reference','Referencia privada recibida al enviar','text','','required maxlength="36"'),'Consultar estado'));
+   link('Acceso de representantes','representante.html'))+
+  '<div class="membership-status-panel">'+panel('Consulta tu estado',form('membership-status',input('reference','Referencia privada recibida al enviar','text','','required maxlength="36"'),'Consultar estado'))+'</div>';
+}
+async function renderManualWorker(){
+ const code=params.get('convenio')||'';
+ let details=null;
+ if(code)try{details=await api('membership/validate-code/',{method:'POST',body:{code}});}catch(e){if(e.status!==400)throw e;}
+ const signup=await api('register/');
+ screen.innerHTML=head('Registro de trabajador por convenio',details?.organization||'')+
+  panel('Datos del trabajador',form('manual-worker',input('name','Nombre completo')+
+   input('rut','RUT','text','','required maxlength="18"')+input('email','Correo electrónico','email')+input('phone','Teléfono','tel')+
+   input('code','Código de convenio','text',details?code:'','required maxlength="24"')+
+   select('role','Calidad',details&&!details.allow_dependents?[['titular','Titular']]:[['titular','Titular'],['carga','Carga familiar']])+
+   '<label class="check wide"><input type="checkbox" name="privacy" required><span>Acepto la <a href="privacidad.html" target="_blank" rel="noopener">política de privacidad</a>.</span></label>'+
+   hidden('privacy_version',signup.privacy_version),'Enviar registro'))+note('Ópticas Amaru verificará tu pertenencia antes de habilitar los beneficios.');
+ const worker=screen.querySelector('[data-form=manual-worker]');worker.dataset.key=crypto.randomUUID();
+ if(code&&!details)worker.querySelector('.form-feedback').textContent='Ingresa un código de convenio válido.';
 }
 async function renderRepresentative(){
  if(!session.representative){screen.innerHTML=head('Acceso de representantes')+note('Esta cuenta no está autorizada para revisar un convenio.');return;}
  const data=await api('membership/queue/');
- screen.innerHTML=head('Validación de pertenencia',data.organization)+link('Códigos QR de atención','qr_organizacion.html?organizacion='+data.organization_id)+panel('Solicitudes de tu organización',table(
+ screen.innerHTML=head('Validación de pertenencia',data.organization)+link('Trabajadores registrados','qr_organizacion.html?organizacion='+data.organization_id+'&vista=trabajadores#organization-workers')+link('Códigos QR de atención','qr_organizacion.html?organizacion='+data.organization_id)+panel('Solicitudes de tu organización',table(
   ['Nombre','RUT','Calidad','Estado','Acción'],data.requests.map(r=>[esc(r.name),esc(r.rut),esc(r.role),badge(r.state),r.state==='pendiente'?btn('Revisar','representative-review',r.id):''])));
 }
 function readCart(){
@@ -480,20 +536,40 @@ function readCart(){
   return Array.isArray(saved)?saved.filter(x=>Number.isSafeInteger(x.product)&&x.product>0&&Number.isInteger(x.quantity)&&x.quantity>=1&&x.quantity<=99&&typeof x.variant==='string').slice(0,20):[];
  }catch{return [];}
 }
-function saveCart(items){sessionStorage.setItem('amaru-cart',JSON.stringify(items));}
+function saveCart(items){sessionStorage.setItem('amaru-cart',JSON.stringify(items));updateCartCount();}
 async function renderProduct(){
  const id=params.get('id')||'';
  if(!/^\d+$/.test(id))throw new Error('Selecciona un producto del catálogo.');
  const p=await api('products/'+id+'/');
  const illustrative=opticalCategories.find(([category])=>category===p.category)?.[2]||'opticos';
- const picture=`<img class="catalog-detail-image" width="440" height="440" src="${esc(p.image_url||storeImage(illustrative))}" alt="${esc(p.image_url?p.name:'Imagen ilustrativa')}">`;
  const variants=(p.available_variants??(p.variants?.length?p.variants:[''])).map(variant=>[variant,variant||'Modelo único']);
- screen.innerHTML=head(p.name,'Producto de demostración')+panel('Modelo '+p.sku,picture+`<p>${esc(p.description)}</p><p>${esc([p.lens_type,p.crystal,p.color,p.treatments].filter(Boolean).join(' · '))}</p>`+
-  catalogPrice(p)+(p.image_url?'':'<small>Imagen ilustrativa</small>')+
+ const options=new Map((p.variant_options||[]).map(item=>[item.label,item]));
+ const selected=variants.map(([label])=>options.get(label));
+ const variantLabel=selected.length&&selected.every(item=>item?.color&&!item.size)?'Color':selected.length&&selected.every(item=>item?.size&&!item.color)?'Tamaño':'Opción';
+ const detailRows=[['Código',p.sku],['Marca',p.brand_name],['Modelo',p.model_name],['Material',p.material],
+  ['Categoría',p.stock_category_name||categories.find(([value])=>value===p.category)?.[1]],['Color',p.color],
+  ['Tipo de lente',p.lens_type],['Tipo de cristal',p.crystal],['Tratamientos',p.treatments],['Disponibilidad',stockLabel(p)],
+  ['Receta',p.requires_prescription?'Requerida':'No requerida']];
+ screen.innerHTML='<nav class="product-breadcrumb" aria-label="Ubicación"><a href="catalogo.html'+(p.mining_only?'?scope=mining':'')+'">Catálogo</a></nav>'+head(productTitle(p),sampleProduct(p)?'Artículo de muestra':'')+
+  '<section class="product-detail-grid"><figure><img class="catalog-detail-image" data-detail-photo width="440" height="440" alt=""><figcaption data-photo-caption></figcaption></figure><div>'+
+  (p.description?'<p>'+esc(p.description)+'</p>':'')+catalogPrice(p)+'<dl class="product-specifications">'+
+  detailRows.filter(([,value])=>value).map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')+
+  '<div data-option-size hidden><dt>Tamaño</dt><dd></dd></div></dl>'+
   (p.requires_prescription?note('Requiere una receta vigente.'): '')+
   '<div id="seleccion">'+(variants.length?form('cart-add',`<input name="product" type="hidden" value="${p.id}">`+
-   select('variant','Variante',variants)+input('quantity','Cantidad','number',1,'required min="1" max="99"'),'Agregar al carrito'):note('Agotado. Consulta por alternativas.'))+'</div>')+
-  link('Ver carrito','carrito.html')+link('Volver al catálogo','catalogo.html');
+   select('variant',variantLabel,variants)+input('quantity','Cantidad','number',1,'required min="1" max="99" step="1"'),'Agregar al carrito'):note('No disponible. Consulta por alternativas.'))+'</div></div></section>';
+ const choice=screen.querySelector('[name=variant]');
+ const updatePhoto=()=>{
+  const option=options.get(choice?.value);
+  const productPhotoMatches=variants.length<=1||option?.color&&option.color===p.color;
+  const url=option?.image_url||(productPhotoMatches?p.image_url:null);
+  const image=screen.querySelector('[data-detail-photo]');
+  image.src=url||storeImage(illustrative);
+  image.alt=url?[p.name,option?.color].filter(Boolean).join(' · '):'Imagen ilustrativa';
+  screen.querySelector('[data-photo-caption]').textContent=url?'':'Imagen ilustrativa';
+  const size=screen.querySelector('[data-option-size]');size.hidden=!option?.size;size.querySelector('dd').textContent=option?.size||'';
+ };
+ choice?.addEventListener('change',updatePhoto);updatePhoto();
 }
 async function checkoutKey(payload){
  const raw=new TextEncoder().encode(JSON.stringify(payload));
@@ -505,7 +581,7 @@ async function checkoutKey(payload){
  const key=crypto.randomUUID();sessionStorage.setItem('amaru-checkout-attempt',JSON.stringify({signature,key}));return key;
 }
 async function renderCart(){
- if(params.get('pago')){if(!session.authenticated){loginForm();return;}await commercial.checkoutPage(params.get('pago'));return;}
+ if(params.get('pago')){if(!session.authenticated){loginForm();return;}if(!session.client_active&&!has('view_transferpayment')){screen.innerHTML=head('Mis pagos')+accountStatus();return;}await commercial.checkoutPage(params.get('pago'));return;}
  if(params.get('solicitud')){
   if(!session.authenticated){loginForm();return;}
   const r=await api('purchases/'+encodeURIComponent(params.get('solicitud'))+'/');
@@ -516,23 +592,32 @@ async function renderCart(){
    btn('Comprobar si el pago está disponible','reload')+link('Mis pedidos','consulta.html')+link('Volver al carrito','carrito.html');return;
  }
  const items=readCart();
- screen.innerHTML=head('Mi carrito','Revisa tu selección y continúa con la transferencia académica.')+commercial.checkoutSteps(1)+link('Seguir explorando','catalogo.html');
- if(params.get('agregado')==='1')message('Producto agregado al carrito.');
- if(!items.length){screen.innerHTML+=note('Tu carrito está vacío.')+(session.client_id?link('Retomar mis pagos','pagos.html'):'');return;}
+ screen.innerHTML=head('Mi carrito')+commercial.checkoutSteps(1);
+ const continueShopping=link('Seguir explorando','catalogo.html');
+ if(!items.length){screen.innerHTML+='<section class="empty empty-cart"><p>Tu carrito está vacío</p><div class="actions">'+continueShopping+
+  (session.client_active?link('Retomar mis pagos','pagos.html'):'')+'</div></section>';return;}
+ screen.innerHTML+=continueShopping;
  const ids=[...new Set(items.map(i=>i.product))];
  const {results}=await api('products/?ids='+ids.join(','));
  const products=new Map(results.map(p=>[p.id,p]));
  const invalid=items.some(i=>!products.has(i.product)||!(products.get(i.product).variants?.length?products.get(i.product).variants:['']).includes(i.variant));
  const rows=items.map((i,index)=>{
   const p=products.get(i.product),price=p?.reference_price;
-  return ['<div class="cart-product"><img src="'+esc(p?.image_url||'/static/interfaz/img/atencion_optica.svg')+'" alt="'+esc(p?.name||'Producto')+'"><div>'+esc(p?.name||'Producto no disponible')+'<br><small>'+esc([i.variant,p?.lens_type,p?.crystal,p?.color,p?.treatments].filter(Boolean).join(' · '))+'</small></div></div>',
+  const photo=p?.variant_options?.find(option=>option.label===i.variant)?.image_url||p?.image_url;
+  return ['<div class="cart-product">'+(photo?'<img src="'+esc(photo)+'" alt="">':'')+'<div>'+esc(productTitle(p))+'<br><small>'+esc([...new Set([i.variant,p?.lens_type,p?.crystal,p?.color,p?.treatments].filter(Boolean))].join(' · '))+'</small></div></div>',
    `<input aria-label="Cantidad de ${esc(p?.name||'producto')}" type="number" min="1" max="99" value="${i.quantity}" data-cart-index="${index}">`,
    price==null?'Por confirmar':currency(price),price==null?'Por confirmar':currency(price*i.quantity),p?.requires_prescription?'Revisión de receta vigente':'No requiere',btn('Quitar','cart-remove',index)];
  });
  screen.innerHTML+=panel('Productos seleccionados',table(['Producto y características','Cantidad','Precio unitario','Subtotal','Receta','Acción'],rows));
- if(invalid){screen.innerHTML+=note('Quita o reemplaza los productos y variantes que ya no están disponibles.');return;}
- if(!session.authenticated){screen.innerHTML+=panel('Identificación',note('Inicia sesión con tu cuenta de cliente para continuar al pago.')+form('login',input('username','Usuario o correo')+input('password','Contraseña','password','','required autocomplete="current-password"'),'Iniciar sesión')+registrationLink);return;}
- if(!session.client_id){screen.innerHTML+=note('Se requiere una cuenta vinculada a una ficha activa.');return;}
+ const quantity=items.reduce((total,item)=>total+item.quantity,0);
+ const totalKnown=!invalid&&items.every(item=>products.get(item.product).reference_price!=null);
+ const subtotal=totalKnown?items.reduce((total,item)=>total+Number(products.get(item.product).reference_price)*item.quantity,0):null;
+ const previewPending=subtotal===null||items.some(item=>!products.get(item.product)?.direct_checkout||products.get(item.product).requires_prescription);
+ const fallbackTotals=panel('Resumen de compra',cartTotals(quantity,subtotal,previewPending?null:subtotal,0)+
+  (session.authenticated?'':'<p>Inicia sesión para comprobar los beneficios aplicables.</p>'));
+ if(invalid){screen.innerHTML+=fallbackTotals+note('Quita o reemplaza los productos y variantes que ya no están disponibles.');return;}
+ if(!session.authenticated){screen.innerHTML+=fallbackTotals+panel('Identificación',note('Inicia sesión con tu cuenta de cliente para continuar al pago.')+loginFields()+registrationLink);return;}
+ if(!session.client_active){screen.innerHTML+=fallbackTotals+accountStatus();return;}
  const [profile,recipes]=await Promise.all([api('checkout/'),api('my-prescriptions/')]);
  const needsRecipe=items.some(i=>products.get(i.product).requires_prescription);
  let pricing=null,priceError='';
@@ -542,7 +627,7 @@ async function renderCart(){
  const canReview=pricing&&!pricing.blockers.length;
  screen.innerHTML+=panel('Resumen de compra',`<p>${esc(profile.name)} · ${esc(profile.phone)} · ${esc(profile.email||'Sin correo')}</p>`+
   note(profile.agreement?'Convenio validado y vigente: '+profile.agreement:'Atención particular')+
-  (pricing&&!pricing.pending?'<dl class="checkout-totals"><dt>Subtotal</dt><dd>'+currency(pricing.original)+'</dd><dt>Beneficio aplicable</dt><dd>'+esc(pricing.benefit.name||'Sin descuento')+' · '+currency(pricing.benefit.discount||0)+'</dd><dt>Total final en CLP</dt><dd><strong>'+currency(pricing.amount)+'</strong></dd></dl>':note(priceError||'Un precio necesita confirmación previa de la óptica.'))+
+  cartTotals(quantity,pricing&&!pricing.pending?pricing.original:subtotal,ready?pricing.amount:null,pricing?.benefit?.discount,pricing?.benefit?.name)+
   (pricing?.benefits?.length?'<details class="checkout-benefits"><summary>Beneficios para esta selección</summary><p>Se aplica automáticamente el mayor descuento compatible.</p><ul>'+
    pricing.benefits.map(b=>'<li>'+esc(b.name)+' · '+esc(b.compatible?currency(b.discount):b.reason)+'</li>').join('')+'</ul></details>':'')+
   (issues.length?'<div class="notice"><strong>'+ (canReview?'Qué falta para continuar al pago':'Ajusta tu selección') +'</strong><ul>'+issues.map(issue=>'<li>'+esc(issue)+'</li>').join('')+'</ul></div>':
@@ -559,6 +644,12 @@ async function renderCart(){
  if(needsRecipe)checkout.elements.prescription.required=true;
  checkout.elements.contact_authorized.required=true;
 }
+function cartTotals(quantity,subtotal,total,discount,benefit){
+ return '<dl class="checkout-totals"><dt>Unidades</dt><dd>'+quantity+'</dd><dt>Subtotal</dt><dd>'+
+  (subtotal===null?'Pendiente de confirmación':currency(subtotal))+'</dd><dt>Descuento</dt><dd>'+esc(benefit?benefit+' · ':'')+
+  (discount==null?'Por confirmar':currency(discount))+'</dd><dt>Total en CLP</dt><dd><strong>'+
+  (total===null?'Pendiente de confirmación':currency(total))+'</strong></dd></dl>';
+}
 async function purchaseDetail(id){
  const purchase=await api('purchases/'+id+'/');
  const rows=purchase.items.map(i=>[esc(i.product_name),esc(i.variant||'Modelo único'),esc(i.quantity),i.unit_price==null?'Por cotizar':currency(i.unit_price)]);
@@ -573,24 +664,23 @@ async function purchaseDetail(id){
   (purchase.prescription&&has('view_prescription')?btn('Abrir receta autorizada','file','prescriptions/'+purchase.prescription+'/file/'): '')+actions);
 }
 async function requestForm(){
- const code=params.get('convenio')||'';
- const kind=code||params.get('registro_convenio')==='1'?'registro':params.get('tipo')||'agenda';
- screen.innerHTML=head(code?'Registro de trabajador por convenio':'Agendar / contactar','Tu solicitud será revisada por el personal.')+
- form('inquiry',select('kind','Tipo de solicitud',[['agenda','Atención'],['contacto','Contacto'],['lentes','Orientación de lentes'],['registro','Registro de cliente']],kind)+
+ if(params.has('convenio')||params.get('registro_convenio')==='1'){
+  location.replace('registro_trabajador.html?convenio='+encodeURIComponent(params.get('convenio')||''));return;
+ }
+ const kind=params.get('tipo')==='contacto'||params.get('tipo')==='lentes'?'contacto':'agenda';
+ screen.innerHTML=head('Agendar o contactar')+
+ form('inquiry',select('kind','Tipo de solicitud',[['agenda','Atención'],['contacto','Contacto']],kind)+
  input('name','Nombre completo','text','','required minlength="3" maxlength="180" autocomplete="name"')+
- '<div id="registration-rut" hidden>'+input('registration_rut','RUT para registro','text','','maxlength="12" placeholder="12345678-5"')+'</div>'+
- '<div id="agreement-fields" hidden>'+input('agreement_code','Código de convenio (opcional)','text',code,'maxlength="24"')+select('agreement_role','Calidad',[['','No aplica'],['titular','Titular'],['carga','Carga familiar, si el convenio la permite']],'')+'</div>'+
  input('phone','Teléfono','tel','','required maxlength="30" autocomplete="tel"')+
  input('email','Correo','email','','maxlength="254" autocomplete="email"')+
- input('service','Tipo de atención','text','Orientación de lentes','required maxlength="120"')+
  '<section id="appointment-calendar" class="appointment-calendar" aria-labelledby="appointment-title" hidden>'+
  '<h2 id="appointment-title">Elige una fecha y hora</h2>'+
  '<input type="hidden" name="day"><input type="hidden" name="slot">'+
  '<div data-calendar-content></div><p data-calendar-feedback role="status"></p></section>'+
  area('reason','Motivo de consulta')+
  '<div class="honeypot" aria-hidden="true"><label>Dejar vacío<input name="website" tabindex="-1" autocomplete="off"></label></div>'+
- check('contact_authorized','Autorizo el contacto para gestionar esta solicitud.'),code?'Registrar trabajador':'Registrar solicitud')+
- note(code?'La afiliación se guardará en la organización y quedará pendiente de verificar pertenencia.':'Las horas quedan sujetas a aprobación. Esta autorización permite gestionar tu solicitud.')+
+ check('contact_authorized','Autorizo el contacto para gestionar esta solicitud.'),'Registrar solicitud')+
+ '<p data-appointment-note>Las horas solicitadas quedan sujetas a aprobación del personal.</p>'+
  (params.get('origen')==='qr'?note('Origen de esta solicitud: Código QR'):'');
  const f=screen.querySelector('form');f.dataset.key=crypto.randomUUID();f.querySelector('[name=contact_authorized]').required=true;
  const calendar=f.querySelector('#appointment-calendar');
@@ -600,14 +690,9 @@ async function requestForm(){
   const appointment=kind==='agenda';
   calendar.hidden=!appointment;
   for(const name of ['day','slot'])f.elements[name].disabled=!appointment;
-  document.getElementById('registration-rut').hidden=kind!=='registro';
-  f.elements.registration_rut.required=kind==='registro';
-  for(const key of ['registration_rut','agreement_code','agreement_role'])f.elements[key].disabled=kind!=='registro';
-  document.getElementById('agreement-fields').hidden=kind!=='registro';
-  f.elements.agreement_role.required=kind==='registro'&&!!f.elements.agreement_code.value.trim();
+  screen.querySelector('[data-appointment-note]').hidden=!appointment;
  };
  f.elements.kind.addEventListener('change',()=>{update();if(!calendar.hidden)refreshAppointmentCalendar();});
- f.elements.agreement_code.addEventListener('input',update);
  update();
  if(!calendar.hidden)await refreshAppointmentCalendar();
 }
@@ -749,7 +834,7 @@ async function renderStaffSummary(){
 function ordersTable(rows,own=false){return table(['Orden','Cliente','Producto','Estado','Acción'],rows.map(o=>[esc(o.folio),esc(o.client_name),esc(Object.values(o.characteristics).join(' · ')),badge(o.status),`<div class="actions">${o.status==='Disponible para retiro'?(own?btn('Ver código de retiro','pickup-owner',o.id):link('Revisar retiro','recepcion.html?pedido='+o.id)):''}${!own&&!['Entregada','Cancelada'].includes(o.status)&&has('change_order')?btn('Actualizar','order-state',o.id)+btn('Cancelar orden','commerce-cancel-order',o.id):''}${o.status==='Entregada'?link('Documentos','documentos.html'):''}</div>`]));}
 async function modulePage(){
  if(page==='cotizaciones'){await renderQuotes();return;}
- const endpoint=endpoints[page],q=page==='clientes'&&params.get('q')?'?q='+encodeURIComponent(params.get('q')):page==='solicitudes'?'?'+new URLSearchParams([...params].filter(([k])=>['status','day','verification','agreement'].includes(k))):page==='ordenes'&&params.get('status')?'?status='+encodeURIComponent(params.get('status')):'';
+ const endpoint=endpoints[page],q=page==='clientes'&&params.get('q')?'?q='+encodeURIComponent(params.get('q')):page==='solicitudes'?'?'+new URLSearchParams([...params].filter(([k])=>['status','day','verification','agreement','reference'].includes(k))):page==='ordenes'&&params.get('status')?'?status='+encodeURIComponent(params.get('status')):'';
  const data=await list(endpoint+'/'+q);let body='',action='';
  if(page==='clientes'){
  action=has('add_client')?btn('Registrar cliente','client-new'):'';
@@ -761,8 +846,9 @@ async function modulePage(){
  else if(page==='documentos')body=table(['Documento','Orden','Cliente','Fecha','Acción'],data.results.map(d=>[esc(d.id),esc(d.order_folio),esc(d.client_name),date(d.created_at),btn('Ver documento / PDF','file','receipts/'+d.id+'/pdf/')]));
  else if(page==='solicitudes'){
  action=btn('Mostrar QR de atención','attention-qr')+btn('Actualizar solicitudes','reload');
- body=form('inquiry-filter',select('status','Estado',[['','Todos'],['pendientes','Pendientes'],...['Nueva','En revisión','Contactada','Cerrada','Cancelada']],params.get('status')||'')+input('day','Fecha de recepción','date',params.get('day')||'',''),'Filtrar')+
- table(['ID / recepción','Solicitante','Tipo / origen','Estado','Acción'],data.results.map(r=>[esc(r.id)+'<br>'+date(r.created_at),esc(r.name),esc(r.origin==='qr_worker'?'Registro de trabajador':r.origin==='qr_inquiry'?'Consulta de organización':r.kind)+'<br>'+esc(r.origin_label||(r.source==='qr'?'Código QR':'Sitio web')),badge(r.status),btn('Ver detalle','inquiry-detail',r.id)+(has('change_inquiry')?btn('Revisar estado','inquiry-state',r.id):'')]));
+ body=form('inquiry-filter',select('status','Estado',[['','Todos'],['pendientes','Pendientes'],...['Nueva','En revisión','Contactada','Cerrada','Cancelada']],params.get('status')||'')+input('day','Fecha de recepción','date',params.get('day')||'','')+
+ input('reference','Referencia de atención','search',params.get('reference')||'','maxlength="21" placeholder="AT-000123"'),'Filtrar')+
+ table(['Referencia / recepción','Solicitante','Tipo / origen','Estado','Acción'],data.results.map(r=>[esc(r.public_reference)+'<br>'+date(r.created_at),esc(r.name),esc(r.kind_label)+'<br>'+esc(r.origin_label),badge(r.status),btn('Ver detalle','inquiry-detail',r.id)+(has('change_inquiry')?btn('Revisar estado','inquiry-state',r.id):'')]));
  }
  else if(page==='garantias'){
  action=has('add_warranty')?btn('Registrar solicitud','warranty-new'):'';
@@ -774,7 +860,7 @@ async function modulePage(){
  if(page==='documentos'&&has('change_siteconfiguration'))screen.innerHTML+=btn('Configurar garantía','settings');
 }
 async function renderAgendaBlocks(){
- const rows=await api('agenda/blocks/');
+ const [rows,schedule]=await Promise.all([api('agenda/blocks/'),api('agenda/hours/')]);
  const editable=has('add_agendablock')&&has('change_agendablock');
  const dateFields=input('block_day','Fecha a bloquear','date')+input('slot','Hora opcional (vacío bloquea todo el día)','time','','');
  const controls=editable?form('agenda-block',dateFields,'Bloquear') : '';
@@ -783,6 +869,9 @@ async function renderAgendaBlocks(){
   row.active&&editable&&row.day>=new Date().toLocaleDateString('sv-SE',{timeZone:'America/Santiago'})?btn('Liberar','agenda-unblock',row.day+'|'+row.slot):''
  ]));
  screen.innerHTML+=panel('Administración de agenda',controls+history);
+ const weekdays=['Lunes','Martes','Miércoles','Jueves','Viernes','Sábado','Domingo'];
+ if(editable)screen.innerHTML+=panel('Horarios semanales',note('Escribe las horas en formato HH:MM separadas por coma. Deja un día vacío para cerrarlo. Las reservas existentes se conservan.')+
+  form('agenda-hours',weekdays.map((day,index)=>input('day_'+index,day,'text',(schedule.hours[index]||[]).join(', '),'maxlength="900"')).join(''),'Guardar horarios'));
 }
 async function clientForm(id){
  const c=id?await api('clients/'+id+'/'):{};const agreements=await api('agreements/');
@@ -903,10 +992,32 @@ document.addEventListener('submit',async e=>{
  submit.disabled=true;f.dataset.busy='1';f.setAttribute('aria-busy','true');
  const progress=f.querySelector('.form-feedback');progress.textContent=f.dataset.form==='union-worker'?'Validando y registrando trabajador…':'Validando y guardando información…';
  try{switch(f.dataset.form){
- case 'membership-start':location.href='formulario_remoto.html?registro_convenio=1&convenio='+encodeURIComponent(data.code.trim());return;
- case 'membership-status':{const result=await api('membership/status/',{method:'POST',body:data});f.querySelector('.form-feedback').textContent='Estado: '+result.state;return;}
+ case 'membership-start':
+  await api('membership/validate-code/',{method:'POST',body:data});
+  location.href='registro_trabajador.html?convenio='+encodeURIComponent(data.code.trim());return;
+ case 'membership-status':{
+  const result=await api('membership/status/',{method:'POST',body:data});
+  const states={pendiente:'Pendiente',aprobada:'Validada',rechazada:'Rechazada',inactiva:'Inactiva'};
+  f.querySelector('.form-feedback').textContent='Estado: '+(states[result.state]||'Sin estado');return;
+ }
+ case 'manual-worker':{
+  const r=await api('membership/register-worker/',{method:'POST',body:{...data,privacy:!!data.privacy,idempotency_key:f.dataset.key}});
+  screen.innerHTML=head('Registro recibido')+note(r.detail)+`<p>Referencia privada para consultar el estado: <strong>${esc(r.reference)}</strong></p>`+link('Consultar estado','portal_convenios.html');return;
+ }
+ case 'agenda-hours':{
+  const hours=Object.fromEntries(Object.entries(data).map(([key,value])=>[key.slice(4),value.split(',').map(item=>item.trim()).filter(Boolean)]));
+  await api('agenda/hours/',{method:'PATCH',body:{hours}});break;
+ }
  case 'representative-review':{if(data.approved==='false'&&!data.confirmed)throw new Error('Marca la confirmación para rechazar la solicitud.');const id=data.id;delete data.id;delete data.confirmed;data.identity_verified=!!data.identity_verified;await api('membership/queue/'+id+'/',{method:'POST',body:data});break;}
- case 'cart-add':{const items=readCart(),product=Number(data.product),quantity=Number(data.quantity),variant=data.variant;const line=items.find(i=>i.product===product&&i.variant===variant);if(line){if(line.quantity+quantity>99)throw new Error('El máximo por variante es 99.');line.quantity+=quantity;}else{if(items.length>=20)throw new Error('El carrito admite hasta 20 selecciones.');items.push({product,variant,quantity});}saveCart(items);location.href='carrito.html?agregado=1';return;}
+ case 'cart-add':{
+  const items=readCart(),product=Number(data.product),quantity=Number(data.quantity),variant=data.variant;
+  const line=items.find(i=>i.product===product&&i.variant===variant);
+  if(line){if(line.quantity+quantity>99)throw new Error('El máximo por opción es 99.');line.quantity+=quantity;}
+  else{if(items.length>=20)throw new Error('El carrito admite hasta 20 selecciones.');items.push({product,variant,quantity});}
+  saveCart(items);
+  f.querySelector('.form-feedback').textContent='Producto agregado al carrito.';
+  message('Producto agregado al carrito.');return;
+ }
  case 'cart-recipe':await api('my-prescriptions/',{method:'POST',body:new FormData(f)});await renderCart();message('Receta privada guardada. Selecciónala para continuar.');return;
  case 'checkout':{
   const direct=!e.submitter?.hasAttribute('data-checkout-review');
@@ -927,6 +1038,9 @@ document.addEventListener('submit',async e=>{
  }
  case 'purchase-quote':{const prices=Object.fromEntries(Object.entries(data).filter(([key])=>key.startsWith('price_')).map(([key,value])=>[key.slice(6),Number(value)]));const result=await api('purchases/'+data.id+'/quote/',{method:'POST',body:{prices}});close();if(has('change_quote'))await quoteForm(result.id);message('Borrador creado: '+result.folio);return;}
  case 'register':{
+   // El formulario recién abierto puede enviarse antes de que madure el reto firmado.
+   const wait=Number(f.dataset.readyAt)-Date.now();
+   if(wait>0)await new Promise(resolve=>setTimeout(resolve,wait));
    const r=await api('register/',{method:'POST',body:{...data,privacy:!!data.privacy,promotions:!!data.promotions}});
    f.reset();screen.innerHTML=head('Solicitud recibida')+note(r.detail)+link('Volver a Iniciar sesión','consulta.html');return;
  }
@@ -979,7 +1093,15 @@ document.addEventListener('submit',async e=>{
   }
   close();pickupReview={order:result.order,proof:result.proof};await delivery(result.order);return;
  }
- case 'login':{const r=await api('login/',{method:'POST',body:{username:data.username,password:data.password??data.current_password}});csrf=r.csrf;location.reload();return;}
+ case 'login':{
+  const r=await api('login/',{method:'POST',body:{username:data.username,password:data.password}});
+  csrf=r.csrf;
+  if(page==='consulta'&&params.get('vista')==='acceso'){
+   const identity=await api('session/');
+   location.replace(identity.staff?'dashboard.html':identity.union||identity.representative?'representante.html':'consulta.html?vista=perfil');
+  }else location.reload();
+  return;
+ }
  case 'search':location.href='clientes.html?q='+encodeURIComponent(data.q);return;
  case 'catalog-filter':{const query=new URLSearchParams(data);if(params.get('scope')==='mining')query.set('scope','mining');if(params.get('gestion')==='1')query.set('gestion','1');location.href='catalogo.html?'+query;return;}
  case 'own-prescription':{const payload=new FormData(f);payload.delete('product');await api('my-prescriptions/',{method:'POST',body:payload});close();await productRequestForm(data.product);message('Receta guardada. Selecciona una vigente.');return;}
@@ -992,7 +1114,13 @@ document.addEventListener('submit',async e=>{
  case 'agreement-code':{if(!data.confirmed)throw new Error('Confirma el cambio antes de aplicarlo.');await api('agreements/'+data.id+'/manage-code/',{method:'POST',body:{operation:data.operation}});break;}
  case 'agreement-review':{if(data.approved==='false'&&!data.confirmed)throw new Error('Marca la confirmación para rechazar la solicitud.');const id=data.id;delete data.id;delete data.confirmed;data.identity_verified=!!data.identity_verified;await api('agreement-verifications/'+id+'/',{method:'POST',body:data});break;}
  case 'agenda-block':{data.day=data.block_day;delete data.block_day;if(!data.slot)delete data.slot;await api('agenda/blocks/',{method:'POST',body:data});break;}
- case 'inquiry':data.source=params.get('origen')==='qr'?'qr':'web';if(data.kind!=='registro'){delete data.registration_rut;delete data.agreement_code;delete data.agreement_role;}data.contact_authorized=!!data.contact_authorized;data.idempotency_key=f.dataset.key;data.day=data.day||null;data.slot=data.slot||null;{const r=await api('inquiries/',{method:'POST',body:data});screen.innerHTML=head('Solicitud registrada')+note(r.detail)+`<p>Referencia: ${esc(r.reference)}</p>`+link('Volver al inicio','index.html');return;}
+ case 'inquiry':{
+  const payload={...data,source:params.get('origen')==='qr'?'qr':'web',service:data.kind==='agenda'?'Atención agendada':'Contacto',
+   contact_authorized:!!data.contact_authorized,idempotency_key:f.dataset.key,day:data.day||null,slot:data.slot||null};
+  const r=await api('public-attention/',{method:'POST',body:payload});
+  screen.innerHTML='<div class="confirmation-icon" aria-hidden="true">✓</div>'+head('Solicitud registrada con éxito')+
+   note(r.detail)+`<p>Referencia: <strong>${esc(r.public_reference)}</strong></p>`+link('Volver al inicio','index.html');return;
+ }
  case 'client':{const id=data.id;delete data.id;data.consent=!!data.consent;data.active=data.active==='true';data.agreement=data.agreement||null;await api('clients/'+(id?id+'/':''),{method:id?'PATCH':'POST',body:data});break;}
  case 'recipe':await api('prescriptions/',{method:'POST',body:new FormData(f)});break;
  case 'quote':{const id=data.id;delete data.id;data.approved=!!data.approved;data.agreement=data.agreement||null;data.prescription=data.prescription||null;data.characteristics=data.product_type==='particular'?{frame:data.frame,crystal:data.crystal,focus:data.focus}:{security_model:data.frame,security_color:data.crystal,focus:data.focus};delete data.frame;delete data.crystal;delete data.focus;await api('quotes/'+(id?id+'/':''),{method:id?'PATCH':'POST',body:data});break;}
@@ -1031,7 +1159,14 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-op]'
  }
  case 'inquiry-detail':{const r=await api('inquiries/'+id+'/');dialog('Solicitud #'+r.id,`<dl><dt>Solicitante</dt><dd>${esc(r.name)}</dd><dt>Contacto</dt><dd>${esc(r.phone)} · ${esc(r.email||'No informado')}</dd><dt>Tipo y origen</dt><dd>${esc(r.kind)} · ${esc(r.origin_label||(r.source==='qr'?'Código QR':'Sitio web'))}</dd><dt>Recepción</dt><dd>${date(r.created_at)}</dd><dt>Atención solicitada</dt><dd>${esc(r.service)} · ${esc(r.day||'')} ${esc(r.slot||'')}</dd><dt>Motivo y observaciones</dt><dd>${esc(r.reason)}</dd><dt>Estado</dt><dd>${esc(r.status)}</dd></dl>${r.kind==='compra'?btn('Detalle de compra','purchase-detail',r.id):''}${r.agreement?`<p>Convenio ${esc(r.agreement_name||'asociado')} · ${esc(r.agreement_role)} · ${esc(r.verification_state)}</p>`:''}${r.verification_state==='pendiente'&&has('change_agreement')?(r.managed_union?link('Revisar afiliación en Sindicatos','sindicatos.html'):btn('Validar pertenencia','agreement-review',r.id)):''}${r.product?`<p>Producto de catálogo #${esc(r.product)}</p>`:''}${r.prescription&&has('view_prescription')?btn('Ver receta autorizada','file','prescriptions/'+r.prescription+'/file/'):''}${r.client?link('Revisar ficha asociada','detalle_cliente.html?cliente='+r.client):''}`);break;}
  case 'logout':await api('logout/',{method:'POST',body:{}});location.href='index.html';break;
- case 'agreement-visit':{const result=await api('clients/'+id+'/agreement/',{method:'POST',body:{}});message(result.detail);break;}
+ case 'particular-visit':
+ case 'agreement-visit':{
+  const mode=b.dataset.op==='agreement-visit'?'agreement':'visit';
+  b.disabled=true;
+  try{const result=await api('clients/'+id+'/'+mode+'/',{method:'POST',body:{}});message(result.detail+' '+result.public_reference);}
+  finally{b.disabled=false;}
+  break;
+ }
  case 'agreement-new':await agreementForm();break;
  case 'agreement-edit':await agreementForm(id);break;
  case 'agreement-code':await agreementCodeDialog(id);break;
@@ -1194,9 +1329,39 @@ function groupStaffNavigation(nav){
   group.append(title,...items);nav.append(group);
  }
 }
+
+function updateCartCount(){
+ const cart=document.querySelector('#public-nav a[href="carrito.html"]');
+ const quantity=readCart().reduce((total,row)=>total+row.quantity,0);
+ if(cart)cart.textContent=quantity?'Carrito ('+quantity+')':'Carrito';
+}
+
+function showPublicAccount(){
+ const container=document.querySelector('[data-account-nav]');
+ if(!container)return;
+ updateCartCount();
+ if(!session.authenticated)return;
+ if(!session.has_benefits&&!session.union&&!session.representative&&!session.staff){
+  document.querySelector('[data-convenios-nav]')?.remove();
+ }
+ const accountLinks=[link('Mi perfil','consulta.html?vista=perfil'),link('Mis pedidos','consulta.html')];
+ if(session.client_active){
+  accountLinks.push(link('Mis cotizaciones','consulta.html?vista=perfil#mis-cotizaciones'),link('Mis pagos','pagos.html'));
+  if(session.has_benefits)accountLinks.push(link('Mis beneficios','mis_beneficios.html'));
+ }
+ if(session.union||session.representative)accountLinks.push(link('Acceso de representantes','representante.html'));
+ if(session.staff)accountLinks.push(link('Panel del personal','dashboard.html'));
+ accountLinks.push(link('Cambiar contraseña','/mi-cuenta/contrasena/'),btn('Cerrar sesión','logout'));
+ container.innerHTML='<details class="account-menu"><summary>Mi cuenta</summary><div class="account-links">'+
+  (session.display_name?'<p>Hola, '+esc(session.display_name)+'</p>':'')+accountLinks.join('')+'</div></details>';
+ const menu=container.querySelector('details');
+ document.addEventListener('click',event=>{if(menu.open&&!menu.contains(event.target))menu.open=false;});
+ menu.addEventListener('keydown',event=>{if(event.key==='Escape'){menu.open=false;menu.querySelector('summary').focus();}});
+}
 (async()=>{try{
  session=await api('session/');csrf=session.csrf;
  if(session.authenticated)document.querySelector('[data-signup-nav]')?.remove();
+ showPublicAccount();
  const staffNav=document.querySelector('.sidebar nav');
  if(staffNav){
   const items=[
@@ -1235,8 +1400,9 @@ function groupStaffNavigation(nav){
   const app=document.querySelector('.app');if(app)app.style.display='block';
   const topbar=document.querySelector('.topbar');if(topbar)topbar.innerHTML=link('Mis pedidos','consulta.html')+link('Mis documentos','documentos.html');
  }
- const top=document.querySelector('.topbar')||document.querySelector('.public-header');
- if(session.authenticated)top?.insertAdjacentHTML('beforeend',(session.union?link('Panel del Sindicato','sindicato.html'):session.representative?link('Validar pertenencia','representante.html'):'')+(session.mining?link('Lentes mineros','catalogo.html?scope=mining'):'')+btn('Cerrar sesión','logout'));
+ const top=document.querySelector('.topbar');
+ if(session.authenticated)top?.insertAdjacentHTML('beforeend',(session.union||session.representative?link('Acceso de representantes','representante.html'):'')+
+  (session.mining?link('Lentes mineros','catalogo.html?scope=mining'):'')+btn('Cerrar sesión','logout'));
  document.querySelectorAll('.demo-tag').forEach(n=>n.textContent='DATOS DEL SERVIDOR');await render();document.dispatchEvent(new Event('amaru-rendered'));
 }catch(e){error(e);}finally{delete document.documentElement.dataset.amaruStarting;document.documentElement.dataset.amaruReady='true';}})();
 })();

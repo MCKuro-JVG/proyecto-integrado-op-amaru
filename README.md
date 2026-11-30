@@ -1,5 +1,9 @@
 # Ópticas Amaru
 
+- [Módulo cliente y procedimientos de revisión](docs/MODULO_CLIENTE.md)
+- [Matriz de observaciones y pruebas](docs/SEGUIMIENTO_CLIENTE.md)
+- [Guía de colaboración y Pull Requests](CONTRIBUTING.md)
+
 Aplicación académica para atención óptica. Evolución del backend `amaru/gestion` y de las interfaces HTML, CSS y JavaScript existentes; no es un proyecto independiente.
 
 **Estado:** aplicación local Django + MariaDB con Cloudflare R2 activado y verificado el 26 de octubre de 2026. Las recetas, firmas y PDF se guardan en `amaru-privado`; las imágenes del catálogo utilizan `amaru-publico`. La etapa QR verificó 80 pruebas automatizadas sobre MariaDB, 21 pruebas específicas de atención y recorridos de interfaz en Chrome. Consulte [la conexión y las pruebas de R2](docs/CLOUDFLARE_R2.md). El repositorio conserva el historial y el frontend original. Las credenciales y los medios no se publican.

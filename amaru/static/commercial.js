@@ -9,7 +9,7 @@ window.AmaruCommercial=function(ctx){
  const managed={brands:['Marcas','brand'], 'product-models':['Modelos','productmodel'], 'stock-categories':['Categorías','stockcategory'],suppliers:['Proveedores','supplier']};
  const chosen=(key)=>params.get(key)||'';
  let currentPayment=null;
- const checkoutSteps=stage=>'<ol class="checkout-steps" aria-label="Etapas de compra">'+['Mi carrito','Transferencia bancaria','Envío del comprobante'].map((label,index)=>'<li '+(index+1===stage?'aria-current="step"':'')+'><span>'+ (index+1)+'</span>'+label+'</li>').join('')+'</ol>';
+ const checkoutSteps=stage=>'<ol class="checkout-steps" aria-label="Etapas de compra">'+['Carrito','Transferencia','Comprobante'].map((label,index)=>'<li '+(index+1===stage?'aria-current="step"':'')+'><span>'+ (index+1)+'</span>'+label+'</li>').join('')+'</ol>';
  async function checkoutPage(id){await paymentDetail(id,false,true);}
  async function myPayments(){
   const data=await api('payments/');
@@ -97,7 +97,7 @@ window.AmaruCommercial=function(ctx){
   const canMove=has('add_stockmovement');
   screen.innerHTML+=panel('Existencias',table(['Identificadores','Producto / Variante','Marca / Modelo','Categoría / Proveedor','Ubicación / Precios','Físico','Reservado','Disponible','Mínimo','Estado','Acciones'],data.results.map(r=>[
    'Artículo '+r.id+(r.product_id?' · Producto '+r.product_id:'')+'<br>SKU '+esc(r.sku||'—')+'<br>Barras '+esc(r.barcode||'—'),
-   esc(r.product_name||r.name)+'<br><small>'+esc([r.variant_label,r.color,r.size].filter(Boolean).join(' · '))+'</small>',
+   esc(r.product_name||r.name)+'<br><small>'+esc([r.product_code,r.variant_label,r.color,r.size].filter(Boolean).join(' · '))+'</small>',
    esc([r.brand_name,r.model_name].filter(Boolean).join(' · ')),esc([r.category_name,r.supplier_name].filter(Boolean).join(' · ')),
    esc(r.location||'—')+'<br>'+ (r.sale_price==null?'Precio por confirmar':'Venta '+currency(r.sale_price))+
     (r.unit_cost!=null?'<br>Costo '+currency(r.unit_cost):''),r.quantity,r.reserved,r.available,r.minimum,
@@ -118,7 +118,8 @@ window.AmaruCommercial=function(ctx){
   dialog('Crear variante inventariable',note('La cantidad inicial se registra después en Entradas. El SKU identifica esta variante y el código de barras es un dato independiente.')+
    form('commerce-variant',select('product','Producto',options(products.results))+input('label','Variante (vacío para modelo único)','text','','maxlength="80"')+
     input('sku','SKU de variante','text','','required maxlength="60"')+input('barcode','Código de barras (opcional)','text','','maxlength="80"')+
-    select('supplier','Proveedor',[['','Sin proveedor'],...options(suppliers.results)])+input('color','Color','text','','maxlength="80"')+input('size','Tamaño','text','','maxlength="60"')));
+    select('supplier','Proveedor',[['','Sin proveedor'],...options(suppliers.results)])+input('color','Color','text','','maxlength="80"')+input('size','Tamaño','text','','maxlength="60"')+
+    input('image','Fotografía JPG o PNG de esta variante','file','','accept="image/jpeg,image/png"')));
  }
  async function movementForm(id,view){
   const [item,suppliers]=await Promise.all([api('stock/'+id+'/'),api('suppliers/')]);
@@ -136,7 +137,8 @@ window.AmaruCommercial=function(ctx){
   const variant=row.variant?await api('variants/'+row.variant+'/'):null;
   dialog('Configurar existencias',form('commerce-stock-config',hidden('id',id)+input('minimum','Stock mínimo','number',row.minimum,'required min="0" step="1"')+
     input('location','Ubicación física','text',row.location,'maxlength="120"')+area('notes','Observaciones',row.notes)+
-    (variant?hidden('variant',variant.id)+input('barcode','Código de barras','text',variant.barcode,'maxlength="80"')+select('active','Estado de variante',[['true','Activa'],['false','Inactiva']],String(variant.active)):'')));
+    (variant?hidden('variant',variant.id)+input('barcode','Código de barras','text',variant.barcode,'maxlength="80"')+select('active','Estado de variante',[['true','Activa'],['false','Inactiva']],String(variant.active))+
+    input('image','Reemplazar fotografía JPG o PNG','file','','accept="image/jpeg,image/png"'):'')));
  }
  async function paymentsPage(){
   if(params.get('pago')){await paymentDetail(params.get('pago'),false);return;}
@@ -230,10 +232,11 @@ window.AmaruCommercial=function(ctx){
    }else if(kind==='commerce-master'){
     const {route,id,...payload}=data;payload.active=payload.active==='true';await api(route+'/'+(id?id+'/':''),{method:id?'PATCH':'POST',body:payload});close();await inventoryPage();
    }else if(kind==='commerce-variant'){
-    data.supplier=data.supplier||null;data.barcode=data.barcode||null;await api('variants/',{method:'POST',body:data});close();await inventoryPage();
+    const payload=new FormData(f);if(!payload.get('supplier'))payload.delete('supplier');if(!payload.get('image').size)payload.delete('image');
+    await api('variants/',{method:'POST',body:payload});close();await inventoryPage();
    }else if(kind==='commerce-stock-config'){
-    const {id,variant,barcode,active,...payload}=data;await api('stock/'+id+'/',{method:'PATCH',body:payload});
-    if(variant)await api('variants/'+variant+'/',{method:'PATCH',body:{barcode:barcode||null,active:active==='true'}});close();await inventoryPage();
+    const {id,variant,barcode,active,image,...payload}=data;await api('stock/'+id+'/',{method:'PATCH',body:payload});
+    if(variant){const values=new FormData();values.set('barcode',barcode);values.set('active',active);if(image?.size)values.set('image',image);await api('variants/'+variant+'/',{method:'PATCH',body:values});}close();await inventoryPage();
    }else if(kind==='commerce-move'){
     const {id,...payload}=data;payload.quantity=Number(payload.quantity);payload.supplier=payload.supplier||null;if(!payload.unit_cost)delete payload.unit_cost;
     await api('stock/'+id+'/movement/',{method:'POST',body:payload});close();await inventoryPage();

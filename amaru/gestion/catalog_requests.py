@@ -14,7 +14,7 @@ from .services import audit
 def own_client(user):
     client = Client.objects.filter(user=user, active=True).first()
     if client is None:
-        raise PermissionDenied("Se requiere una cuenta vinculada a una ficha activa.")
+        raise PermissionDenied('Tu ficha de cliente aún no está habilitada. Contacta con Ópticas Amaru para revisar tu cuenta.')
     return client
 
 

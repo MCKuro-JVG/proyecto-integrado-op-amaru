@@ -143,17 +143,27 @@ class Suppliers(Records):
 
 
 class VariantSerializer(serializers.ModelSerializer):
+    image = serializers.ImageField(required=False, write_only=True)
     product_name = serializers.CharField(source='product.name', read_only=True)
     supplier_name = serializers.CharField(source='supplier.name', read_only=True, allow_null=True)
     class Meta:
         model = ProductVariant
-        fields = ['id', 'product', 'product_name', 'label', 'sku', 'barcode', 'supplier', 'supplier_name', 'color', 'size', 'active', 'created_at', 'updated_at']
+        fields = ['id', 'product', 'product_name', 'label', 'sku', 'barcode', 'supplier', 'supplier_name', 'color', 'size', 'image', 'active', 'created_at', 'updated_at']
         read_only_fields = ['created_at', 'updated_at']
 
     def validate_barcode(self, value):
         value = value.strip() if value else None
         if value and not re.fullmatch(r'[\x21-\x7e]{1,80}', value):
             raise ValidationError('Usa entre 1 y 80 caracteres ASCII imprimibles para Code 128.')
+        return value
+
+    def validate_image(self, value):
+        from .validators import validate_document
+        if Path(value.name).suffix.lower() not in ('.jpg', '.jpeg', '.png'):
+            raise ValidationError('Selecciona una fotografía JPG o PNG.')
+        validate_document(value)
+        if value.image.format not in ('JPEG', 'PNG'):
+            raise ValidationError('El contenido debe ser una fotografía JPG o PNG.')
         return value
 
     def validate(self, data):
@@ -186,6 +196,7 @@ class Variants(Records):
 
 class StockSerializer(serializers.ModelSerializer):
     sku = serializers.CharField(source='variant.sku', read_only=True, default='')
+    product_code = serializers.CharField(source='variant.product.sku', read_only=True, default='')
     barcode = serializers.CharField(source='variant.barcode', read_only=True, default='')
     product_name = serializers.CharField(source='variant.product.name', read_only=True, default='')
     product_id = serializers.IntegerField(source='variant.product_id', read_only=True, default=None)
@@ -205,7 +216,7 @@ class StockSerializer(serializers.ModelSerializer):
     class Meta:
         model = Inventory
         fields = ['id', 'name', 'category', 'variant', 'quantity', 'minimum', 'location', 'unit_cost', 'notes',
-                  'sku', 'barcode', 'product_id', 'product_name', 'variant_label', 'color', 'size', 'sale_price',
+                  'sku', 'barcode', 'product_id', 'product_name', 'product_code', 'variant_label', 'color', 'size', 'sale_price',
                   'brand_name', 'model_name', 'category_name', 'supplier_name', 'reserved', 'available', 'active']
         read_only_fields = ['name', 'category', 'variant', 'quantity']
 
@@ -275,7 +286,7 @@ class Stocks(Records):
         filters = self.request.query_params
         q = filters.get('q', '').strip()[:180]
         if q:
-            query = (Q(name__icontains=q) | Q(variant__sku__icontains=q) | Q(variant__barcode=q)
+            query = (Q(name__icontains=q) | Q(variant__sku__icontains=q) | Q(variant__product__sku__icontains=q) | Q(variant__barcode=q)
                      | Q(variant__product__name__icontains=q) | Q(variant__product__brand__name__icontains=q)
                      | Q(variant__product__model__name__icontains=q) | Q(variant__product__stock_category__name__icontains=q)
                      | Q(variant__supplier__name__icontains=q))

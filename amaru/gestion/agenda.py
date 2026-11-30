@@ -8,7 +8,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from rest_framework.response import Response
 
-from .models import AgendaBlock, AppointmentReservation, SiteConfiguration, default_agenda_hours
+from .models import AgendaBlock, AppointmentReservation, SiteConfiguration, default_agenda_hours, validate_agenda_hours
 
 
 class AgendaConflict(APIException):
@@ -47,7 +47,9 @@ def availability(request):
         date = day.isoformat()
         all_day_blocked = (day, "") in blocked
         slots = []
-        for slot in hours.get(str(day.weekday()), []):
+        # Las reservas existentes siguen visibles aunque cambie el horario semanal.
+        day_slots = set(hours.get(str(day.weekday()), [])) | {slot for reserved_day, slot in occupied if reserved_day == day}
+        for slot in sorted(day_slots):
             if (day, slot) in occupied:
                 status = "occupied"
             elif all_day_blocked or (day, slot) in blocked:
@@ -62,6 +64,28 @@ def availability(request):
     response = Response({"days": days, "calendar": calendar, "timezone": "America/Santiago"})
     response["Cache-Control"] = "no-store"
     return response
+
+
+@api_view(['GET', 'PATCH'])
+def weekly_hours(request):
+    if not request.user.has_perm('gestion.view_agendablock'):
+        raise PermissionDenied()
+    if request.method == 'GET':
+        hours = SiteConfiguration.objects.filter(pk=1).values_list('agenda_hours', flat=True).first()
+        return Response({'hours': default_agenda_hours() if hours is None else hours})
+    if not request.user.has_perm('gestion.change_agendablock'):
+        raise PermissionDenied()
+    hours = request.data.get('hours')
+    if not isinstance(hours, dict) or set(hours) != set(map(str, range(7))):
+        raise ValidationError('Indica los horarios de los siete días de la semana.')
+    validate_agenda_hours(hours)
+    from .services import audit
+    with transaction.atomic():
+        configuration = lock_agenda()
+        configuration.agenda_hours = {day: sorted(slots) for day, slots in hours.items()}
+        configuration.save(update_fields=['agenda_hours'])
+        audit(request.user, 'Horario semanal de atención actualizado', configuration)
+    return Response({'hours': configuration.agenda_hours})
 
 
 class BlockInput(serializers.Serializer):
