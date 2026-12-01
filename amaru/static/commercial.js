@@ -156,7 +156,7 @@ window.AmaruCommercial=function(ctx){
    return;
   }
   screen.innerHTML=head(has('view_transferpayment')?'Pagos y comprobantes':'Mis pagos','DEMOSTRACIÓN ACADÉMICA — No realizar transferencias reales.')+
-   note('El pago queda disponible cuando la óptica confirma precio, disponibilidad y receta. La fabricación y la entrega mantienen su propio estado.')+
+   note('Revisa los comprobantes enviados para registrar el resultado del pago.')+
    (has('change_transferconfiguration')?btn('Configurar transferencia y reservas','commerce-bank'):'')+
    panel('Buscar pagos',form('commerce-payment-search',input('q','Nombre o referencia de pago','search',chosen('q'),'')+input('rut','RUT del cliente','text',chosen('rut'),'')+
     input('folio','Folio de cotización o pedido','text',chosen('folio'),'')+input('desde','Fecha desde','date',chosen('desde'),'')+input('hasta','Fecha hasta','date',chosen('hasta'),'')+

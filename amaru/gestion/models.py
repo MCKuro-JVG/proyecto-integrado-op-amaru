@@ -363,6 +363,7 @@ class Product(models.Model):
     lens_type = models.CharField('tipo de lente', max_length=80, blank=True)
     variants = models.JSONField('variantes', default=list, blank=True)
     reference_price = models.PositiveIntegerField('precio de referencia', null=True, blank=True)
+    # Compatibilidad con datos y clientes de API anteriores. El checkout usa precio y stock.
     direct_checkout = models.BooleanField('Precio habilitado para checkout académico', default=False)
     requires_prescription = models.BooleanField('requiere receta', default=False)
     mining_only = models.BooleanField('exclusivo del catálogo minero', default=False)
