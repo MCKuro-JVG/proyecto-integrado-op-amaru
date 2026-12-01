@@ -57,7 +57,7 @@ def interface(request,page='index.html'):
         html = html.replace('Puedes reintentar sin borrar los datos de la demostración.', 'Puedes volver a intentar.')
         html = html.replace('Activa JavaScript para utilizar este prototipo interactivo.', 'Activa JavaScript para utilizar esta página.')
         html = re.sub(r'<footer class="public-footer">.*?</footer>', '<footer class="public-footer">Ópticas Amaru · Atención en línea</footer>', html)
-    html=html.replace('Ópticas Amaru · Prototipo académico independiente · Sin reservas ni mensajes reales','Ópticas Amaru · Aplicación académica · Solicitudes sujetas a revisión')
+    html=html.replace('Ópticas Amaru · Prototipo académico independiente · Sin reservas ni mensajes reales','Ópticas Amaru · Atención en línea · Aplicación académica')
     response=HttpResponse(html)
     response['Cache-Control']='no-store'
     return response

@@ -1,7 +1,7 @@
 /* QR de organización. Toda vinculación y validación se persiste en Django. */
 window.AmaruOrganizationQR=function(ctx){
  'use strict';
- const {api,esc,head,panel,input,select,check,form,table,btn,link,note,dialog,message,screen,params,date,mountAppointmentCalendar,resource}=ctx;
+ const {api,esc,head,panel,input,select,check,form,table,btn,link,note,dialog,message,screen,params,date,mountAppointmentCalendar,appointmentCalendar,appointmentService,appointmentSuccess,resource}=ctx;
  let organization=null,rosterTimer=null,unionTimer=null,refreshCalendar=null,rosterBusy=false,rosterSnapshot='';
  const endpoint=(purpose,token)=>'organization-qr/'+purpose+'/'+encodeURIComponent(token)+'/';
  const hidden=(name,value)=>'<input type="hidden" name="'+name+'" value="'+esc(value)+'">';
@@ -19,7 +19,7 @@ window.AmaruOrganizationQR=function(ctx){
     (data.benefits.length?data.benefits.map(b=>'<article class="organization-benefit"><h3>'+esc(b.name)+'</h3><p>'+esc(b.description)+'</p><p>'+esc(b.type)+' '+esc(b.value==null?'':b.kind==='percent'?Number(b.value)+' %':Number(b.value).toLocaleString('es-CL',{style:'currency',currency:'CLP',maximumFractionDigits:0}))+'</p><p>'+esc(b.conditions)+'</p></article>').join(''):note('No hay condiciones comerciales autorizadas para publicación en este convenio.'))+
     link('Consultar productos y servicios','catalogo.html'));
   }
-  let fields=input('name','Nombre completo','text','','required maxlength="180" autocomplete="name"');
+  let fields=input('name','Nombre completo','text',!worker&&ctx.session.client_active?ctx.session.display_name:'','required maxlength="180" autocomplete="name"');
   if(worker)fields+=input('rut','RUT','text','','required maxlength="18" placeholder="12.345.678-5"');
   fields+=input('email',worker?'Correo electrónico':'Correo electrónico (opcional)','email','',worker?'required maxlength="150" autocomplete="email"':'maxlength="150" autocomplete="email"')+
    input('phone','Número de teléfono','tel','','required maxlength="30" autocomplete="tel"');
@@ -28,21 +28,37 @@ window.AmaruOrganizationQR=function(ctx){
   }else{
    fields+=select('kind','Tipo de solicitud',[['contacto','Consulta o información'],['lentes','Solicitar cotización u orientación'],['agenda','Agendar atención']])+
     select('service','Tema',[['Información general','Información general'],['Beneficios','Beneficios publicados'],['Productos y servicios','Productos y servicios'],['Lentes mineros','Información sobre lentes mineros'],['Cotización','Cotización'],['Modalidades de atención','Modalidades de atención']])+
+    appointmentService()+input('registration_rut','RUT','text','','maxlength="18" placeholder="12.345.678-5"')+
     '<div class="field wide"><label for="reason">Pregunta o motivo</label><textarea id="reason" name="reason" required minlength="5" maxlength="2000"></textarea></div>'+
-    '<section id="appointment-calendar" class="appointment-calendar wide" hidden><h2 id="appointment-title">Elige una fecha y hora</h2>'+hidden('day','')+hidden('slot','')+'<div data-calendar-content></div><p data-calendar-feedback role="status"></p></section>'+
+    appointmentCalendar()+
     check('contact_authorized','Autorizo el contacto para gestionar esta consulta.');
   }
   fields+='<label class="check wide"><input name="privacy" type="checkbox" required><span>Acepto la <a href="privacidad.html" target="_blank" rel="noopener">política de privacidad</a> para gestionar esta '+(worker?'solicitud de vinculación':'consulta')+'.</span></label>'+
    hidden('privacy_version',data.privacy_version)+hidden('challenge',data.challenge)+
    '<div class="signup-trap" aria-hidden="true"><label for="org-website">Sitio web (dejar vacío)</label><input id="org-website" name="website" tabindex="-1" autocomplete="off"></div>';
   screen.innerHTML+=panel(worker?'Tus datos de registro':'Envía tu consulta',
-   note(worker?'Tu registro quedará pendiente de verificar identidad y pertenencia. No crea una cuenta ni modifica una ficha existente. La óptica coordinará una invitación individual o la activación segura de tu cuenta.':'Enviar esta consulta no crea una cuenta de trabajador ni confirma una reserva de hora.')+
+   note(worker?'Tu registro quedará pendiente de verificar identidad y pertenencia. No crea una cuenta ni modifica una ficha existente. La óptica coordinará una invitación individual o la activación segura de tu cuenta.':'Elige Agendar atención para reservar una hora, o envía una pregunta a la óptica.')+
    form('orgqr-public',hidden('purpose',purpose)+fields,worker?'Registrarme':'Enviar consulta'));
   const f=screen.querySelector('[data-form=orgqr-public]');f.dataset.key=crypto.randomUUID();
+  f.dataset.readyAt=Date.now()+2100;
   if(!worker){
    f.elements.contact_authorized.required=true;
    const calendar=f.querySelector('#appointment-calendar');refreshCalendar=mountAppointmentCalendar(f,calendar);
-   f.elements.kind.addEventListener('change',()=>{calendar.hidden=f.elements.kind.value!=='agenda';f.elements.day.value='';f.elements.slot.value='';if(!calendar.hidden)refreshCalendar();});
+   const update=()=>{
+    const appointment=f.elements.kind.value==='agenda';
+    calendar.hidden=!appointment;
+    for(const name of ['day','slot'])f.elements[name].disabled=!appointment;
+    for(const [name,visible] of [['service',!appointment],['appointment_service',appointment],
+      ['registration_rut',appointment&&!ctx.session.client_active]]){
+     f.elements[name].closest('.field').hidden=!visible;
+     f.elements[name].disabled=!visible;
+     f.elements[name].required=visible;
+    }
+    f.querySelector('[type=submit]').textContent=appointment?'Confirmar atención':'Enviar consulta';
+    if(appointment)refreshCalendar();
+   };
+   f.elements.kind.addEventListener('change',update);
+   update();
   }
  }
 
@@ -168,6 +184,9 @@ window.AmaruOrganizationQR=function(ctx){
  async function submit(event){
   const f=event.target;event.preventDefault();if(f.dataset.busy==='1'||!f.reportValidity())return;
   const data=Object.fromEntries(new FormData(f)),button=f.querySelector('[type=submit]'),feedback=f.querySelector('.form-feedback');
+  if(f.dataset.form==='orgqr-public'&&Date.now()<Number(f.dataset.readyAt)){
+   feedback.textContent='El formulario se está preparando. Intenta nuevamente en un momento.';return;
+  }
   f.dataset.busy='1';f.setAttribute('aria-busy','true');button.disabled=true;feedback.textContent='Validando y guardando en el servidor…';
   try{
    if(f.dataset.form==='orgqr-search'){
@@ -210,8 +229,12 @@ window.AmaruOrganizationQR=function(ctx){
    const purpose=data.purpose;delete data.purpose;data.privacy=!!data.privacy;data.contact_authorized=!!data.contact_authorized;
    data.idempotency_key=f.dataset.key;
    if(data.kind==='agenda'&&(!data.day||!data.slot))throw new Error('Selecciona una fecha y una hora disponibles.');
-   if(purpose==='inquiry'){data.day=data.day||null;data.slot=data.slot||null;}
+   if(purpose==='inquiry'){
+    data.day=data.day||null;data.slot=data.slot||null;
+    if(data.appointment_service){data.service=data.appointment_service;delete data.appointment_service;}
+   }
    const result=await api(endpoint(purpose,params.get('qr')),{method:'POST',body:data});
+   if(result.appointment){appointmentSuccess(result,location.pathname+location.search);return;}
    screen.innerHTML=head(purpose==='worker'?'Registro de trabajador recibido':'Consulta recibida',result.organization)+note(result.detail)+'<p class="qr-url">Referencia privada: '+esc(result.reference)+'</p>'+link('Volver al inicio','index.html');
    try{const channel=new BroadcastChannel('amaru-organization-updates');channel.postMessage('refresh');channel.close();}catch{}
   }catch(e){feedback.textContent=e.message;if(data.kind==='agenda'&&e.status===409&&refreshCalendar)await refreshCalendar();}

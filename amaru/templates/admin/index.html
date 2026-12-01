@@ -1,5 +1,8 @@
 {% extends "admin/index.html" %}
 {% block content %}
+{% if perms.gestion.view_inquiry %}
+<p><a href="/app/solicitudes.html?vista=agenda">Abrir la agenda de atenciones</a></p>
+{% endif %}
 {% if perms.gestion.change_clientregistration or perms.gestion.change_union or perms.gestion.change_transferpayment %}
 <section aria-labelledby="review-title" class="admin-review-links">
   <h2 id="review-title">Revisiones pendientes</h2>

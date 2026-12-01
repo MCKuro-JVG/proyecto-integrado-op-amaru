@@ -12,6 +12,8 @@ const screen=document.getElementById('screen'),page=document.body.dataset.page;
 const params=new URLSearchParams(location.search);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let session,csrf='',signature='',review=null,qrRefresh=null,refreshAppointmentCalendar;
+const appointmentStates=['Confirmada','Reagendada','En atención','Finalizada','Cancelada','No asistió'];
+const appointmentServices=['Evaluación óptica','Ajuste de lentes','Retiro de lentes','Otra atención'];
 const states=['Registrada','En fabricación','Control de calidad','Disponible para retiro'];
 const names={clientes:'Clientes',recetas:'Recetas ópticas',cotizaciones:'Cotizaciones',ordenes:'Pedidos y órdenes',recepcion:'Entrega de lentes',documentos:'Documentos',solicitudes:'Agendamientos y contactos',garantias:'Garantías y reparaciones',inventario:'Inventario'};
 const endpoints={clientes:'clients',recetas:'prescriptions',cotizaciones:'quotes',ordenes:'orders',recepcion:'orders',documentos:'receipts',solicitudes:'inquiries',garantias:'warranties',inventario:'inventory'};
@@ -65,7 +67,7 @@ function paginationURL(number){const query=new URLSearchParams(params);query.set
 function pages(result){return `<p>${esc(result.count)} registros · Página ${esc(params.get('pagina')||1)}</p><div class="actions">${result.previous?link('← Anterior',paginationURL(Number(params.get('pagina')||1)-1)):''}${result.next?link('Siguiente →',paginationURL(Number(params.get('pagina')||1)+1)):''}</div>`;}
 
 const commercial=window.AmaruCommercial({api,esc,head,panel,input,select,area,check,form,table,btn,link,note,currency,date,dialog,close,message,has,screen,params,pages,list,get session(){return session;}});
-const organizationQR=window.AmaruOrganizationQR({api,esc,head,panel,input,select,check,form,table,btn,link,note,dialog,message,screen,params,date,mountAppointmentCalendar,invitationDialog,resource:guard.resource,get session(){return session;}});
+const organizationQR=window.AmaruOrganizationQR({api,esc,head,panel,input,select,check,form,table,btn,link,note,dialog,message,screen,params,date,mountAppointmentCalendar,appointmentCalendar,appointmentService,appointmentSuccess,invitationDialog,resource:guard.resource,get session(){return session;}});
 document.addEventListener('invalid',event=>{
  const f=event.target.form;if(!f?.dataset.form)return;
  const label=[...event.target.labels||[]].map(item=>item.textContent.trim()).find(Boolean);
@@ -101,7 +103,9 @@ function renderPrivacy(){
 }
 async function renderMyAccount(){
  const data=await api('my-account/');
- const rows=data.inquiries.map(r=>[esc(r.reference),esc(r.kind),esc(date(r.created_at)),badge(r.status),r.checkout_url?link('Consultar revisión y pago',r.checkout_url):'']);
+ const rows=data.inquiries.map(r=>[esc(r.reference),esc(r.kind),
+  r.appointment_day?esc(appointmentDate(r.appointment_day))+' '+esc(r.appointment_slot?.slice(0,5)||''):esc(date(r.created_at)),
+  r.appointment_day?appointmentBadge(r.status):badge(r.status),r.checkout_url?link('Consultar revisión y pago',r.checkout_url):'']);
  return panel('Mis solicitudes',rows.length?table(['Referencia','Tipo','Fecha','Estado','Acción'],rows):note('Aún no tienes solicitudes enviadas desde esta cuenta.'))+
   ((data.agreement||data.memberships.length)?panel('Mi convenio',note(data.agreement?'Convenio vigente y validado: '+data.agreement:'No tienes un convenio vigente y validado.')+
   (data.memberships||[]).map(row=>`<p>${esc(row.organization)} · ${esc(unionStates[row.state])} · ${row.available?'Vigente':'Sin beneficios vigentes'}</p>`).join('')+
@@ -283,6 +287,7 @@ async function render(){
  }
  else if(page==='detalle_cliente'){
  const c=await api('clients/'+params.get('cliente')+'/');screen.innerHTML=head(c.name,c.rut)+panel('Ficha de cliente',`<p>${esc(c.phone)} · ${esc(c.email)}</p><p>${esc(c.category)} · Contacto posventa: ${c.consent?'Autorizado':'No autorizado'}</p><p>Estado: ${c.active?'Activo':'Inactivo'}</p>`+btn('Editar ficha','client-edit',c.id)) +link('Clientes','clientes.html');
+  if(has('view_inquiry'))screen.insertAdjacentHTML('beforeend',link('Ver reservas del cliente','solicitudes.html?vista=agenda&period=all&client='+c.id));
   if(c.active&&has('add_request'))screen.innerHTML+=panel('Atención particular',btn('Registrar atención presencial particular','particular-visit',c.id));
   if(c.active&&has('view_agreement')){
    const a=await api('clients/'+c.id+'/agreement/');
@@ -352,7 +357,7 @@ async function renderStorefront(){
  screen.innerHTML=`<section class="store-hero"><div class="store-hero-copy">
   <img class="store-hero-logo" src="/static/interfaz/img/logo-amaru-oficial.png" width="212" height="109" alt="Óptica Amaru">
   <h1>Lentes para<br>cada día.</h1><p>Encuentra tu próximo armazón, revisa tus beneficios y agenda atención con Ópticas Amaru.</p>
-  <div class="actions"><a class="button primary" href="catalogo.html">Explorar catálogo</a>${link('Agendar atención','formulario_remoto.html')}</div>
+  <div class="actions"><a class="button primary" href="catalogo.html">Explorar catálogo</a>${link('Solicitar atención','formulario_remoto.html')}</div>
   </div><figure><img src="${storeImage('hero')}" width="510" height="510" fetchpriority="high" alt="Armazón óptico"><figcaption>Imagen ilustrativa</figcaption></figure></section>
   <section class="store-section" aria-labelledby="store-categories"><div class="store-section-heading"><h2 id="store-categories">Encuentra lo que buscas</h2></div>
   <div class="store-categories">${opticalCategories.map(([value,label,photo])=>`<a href="catalogo.html?category=${value}"><img src="${storeImage(photo)}" loading="lazy" decoding="async" width="440" height="440" alt=""><span>${label} <b aria-hidden="true">↗</b></span></a>`).join('')}</div>
@@ -687,24 +692,43 @@ async function purchaseDetail(id){
   table(['Producto','Variante','Cantidad','Referencia unitaria'],rows)+
   (purchase.prescription&&has('view_prescription')?btn('Abrir receta autorizada','file','prescriptions/'+purchase.prescription+'/file/'): '')+actions);
 }
+function appointmentCalendar(hidden=true){
+ return '<section id="appointment-calendar" class="appointment-calendar wide" aria-labelledby="appointment-title"'+(hidden?' hidden':'')+'>'+
+  '<h2 id="appointment-title">Elige una fecha y hora</h2>'+
+  '<input type="hidden" name="day"><input type="hidden" name="slot">'+
+  '<div data-calendar-content></div><p data-calendar-feedback role="status"></p></section>';
+}
+function appointmentService(){
+ return select('appointment_service','Servicio',appointmentServices);
+}
+function appointmentDate(day){
+ return new Intl.DateTimeFormat('es-CL',{dateStyle:'long',timeZone:'UTC'}).format(new Date(day+'T12:00:00Z'));
+}
+function appointmentSuccess(result,returnUrl='formulario_remoto.html'){
+ const a=result.appointment;
+ const summary=[['Cliente',a.name],['Servicio',a.service],['Fecha',appointmentDate(a.day)],['Hora',a.slot+' h'],
+  ['Código de reserva',a.code],['Estado',a.status]];
+ screen.innerHTML=head(result.detail)+panel('Datos de la reserva',
+  '<div class="confirmation-icon" aria-hidden="true">✓</div><dl class="appointment-confirmation">'+summary.map(([label,value])=>
+   '<div><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl>')+
+  '<div class="actions appointment-confirmation-actions">'+link('Agendar otra hora',returnUrl)+link('Volver al inicio','index.html')+'</div>';
+ screen.focus();
+}
 async function requestForm(){
  if(params.has('convenio')||params.get('registro_convenio')==='1'){
   location.replace('registro_trabajador.html?convenio='+encodeURIComponent(params.get('convenio')||''));return;
  }
  const kind=params.get('tipo')==='contacto'||params.get('tipo')==='lentes'?'contacto':'agenda';
- screen.innerHTML=head('Agendar o contactar')+
+ screen.innerHTML=head(kind==='agenda'?'Solicitar atención':'Contacto')+
  form('inquiry',select('kind','Tipo de solicitud',[['agenda','Atención'],['contacto','Contacto']],kind)+
- input('name','Nombre completo','text','','required minlength="3" maxlength="180" autocomplete="name"')+
+ appointmentService()+
+ input('name','Nombre completo','text',session.client_active?session.display_name:'','required minlength="3" maxlength="180" autocomplete="name"')+
+ input('registration_rut','RUT','text','','maxlength="18" placeholder="12.345.678-5"')+
  input('phone','Teléfono','tel','','required maxlength="30" autocomplete="tel"')+
  input('email','Correo','email','','maxlength="254" autocomplete="email"')+
- '<section id="appointment-calendar" class="appointment-calendar" aria-labelledby="appointment-title" hidden>'+
- '<h2 id="appointment-title">Elige una fecha y hora</h2>'+
- '<input type="hidden" name="day"><input type="hidden" name="slot">'+
- '<div data-calendar-content></div><p data-calendar-feedback role="status"></p></section>'+
- area('reason','Motivo de consulta')+
+ appointmentCalendar()+area('reason','Motivo de la solicitud')+
  '<div class="honeypot" aria-hidden="true"><label>Dejar vacío<input name="website" tabindex="-1" autocomplete="off"></label></div>'+
- check('contact_authorized','Autorizo el contacto para gestionar esta solicitud.'),'Registrar solicitud')+
- '<p data-appointment-note>Las horas solicitadas quedan sujetas a aprobación del personal.</p>'+
+ check('contact_authorized','Autorizo el contacto para gestionar esta solicitud.'),'Confirmar atención')+
  (params.get('origen')==='qr'?note('Origen de esta solicitud: Código QR'):'');
  const f=screen.querySelector('form');f.dataset.key=crypto.randomUUID();f.querySelector('[name=contact_authorized]').required=true;
  const calendar=f.querySelector('#appointment-calendar');
@@ -714,7 +738,14 @@ async function requestForm(){
   const appointment=kind==='agenda';
   calendar.hidden=!appointment;
   for(const name of ['day','slot'])f.elements[name].disabled=!appointment;
-  screen.querySelector('[data-appointment-note]').hidden=!appointment;
+  const needsRut=appointment&&!session.client_active;
+  f.elements.registration_rut.closest('.field').hidden=!needsRut;
+  f.elements.registration_rut.disabled=!needsRut;
+  f.elements.registration_rut.required=needsRut;
+  f.elements.appointment_service.closest('.field').hidden=!appointment;
+  f.elements.appointment_service.disabled=!appointment;
+  screen.querySelector('h1').textContent=appointment?'Solicitar atención':'Contacto';
+  f.querySelector('[type=submit]').textContent=appointment?'Confirmar atención':'Enviar consulta';
  };
  f.elements.kind.addEventListener('change',()=>{update();if(!calendar.hidden)refreshAppointmentCalendar();});
  update();
@@ -835,7 +866,7 @@ function mountAppointmentCalendar(form,calendar){
 async function showAttentionQR(){
  clearInterval(qrRefresh);
  const data=await api('attention-qr/');
- dialog('Formulario de atención — Ópticas Amaru',`<div class="attention-qr"><p>Escanea el código con la cámara del celular y completa el formulario.</p>${data.warning?note(data.warning):''}${data.scannable?`<img id="attention-qr" src="${esc(guard.resource('/api/attention-qr/?image=png&t='+Date.now()))}" alt="Código QR del formulario público de atención"><p class="qr-url">${esc(data.url)}</p><div class="actions">${btn('Copiar enlace','qr-copy',data.url)}${btn('Ampliar QR','qr-enlarge')}${link('Descargar QR','/api/attention-qr/?image=png&download=1')}${btn('Imprimir QR','qr-print')}</div>${data.staff_url?link('Solicitudes de la demostración',data.staff_url):''}`:''}</div>`);
+ dialog('Formulario de atención — Ópticas Amaru',`<div class="attention-qr"><p>Escanea el código para reservar una hora disponible o contactar con la óptica.</p>${data.warning?note(data.warning):''}${data.scannable?`<img id="attention-qr" src="${esc(guard.resource('/api/attention-qr/?image=png&t='+Date.now()))}" alt="Código QR del formulario público de atención"><p class="qr-url">${esc(data.url)}</p><div class="actions">${btn('Copiar enlace','qr-copy',data.url)}${btn('Ampliar QR','qr-enlarge')}${link('Descargar QR','/api/attention-qr/?image=png&download=1')}${btn('Imprimir QR','qr-print')}</div>${data.staff_url?link('Solicitudes de la demostración',data.staff_url):''}`:''}</div>`);
  qrRefresh=setInterval(async()=>{if(!document.getElementById('app-dialog')?.open||!document.querySelector('.attention-qr')){clearInterval(qrRefresh);return;}try{const next=await api('attention-qr/',{headers:{'X-Amaru-Background':'1'}});if(next.url!==data.url)await showAttentionQR();}catch(e){message(e.message);}},10000);
 }
 function printAttentionQR(){const img=document.getElementById('attention-qr');if(!img)return;const win=window.open('about:blank','_blank');if(!win)throw new Error('Permite abrir la ventana de impresión.');win.document.write('<!doctype html><title>QR — Ópticas Amaru</title><style>body{font:20px sans-serif;text-align:center}img{width:440px;max-width:90%}p{overflow-wrap:anywhere}</style><h1>Formulario de atención — Ópticas Amaru</h1><p>Escanea para dejar tu solicitud</p><img alt="QR" src="'+img.src+'"><p>'+esc(document.querySelector('.qr-url').textContent)+'</p>');win.document.close();win.onload=()=>win.print();}
@@ -850,7 +881,7 @@ async function renderStaffSummary(){
  const cards=entries.filter(([key])=>Object.hasOwn(totals,key)).map(([key,label,route])=>
   `<a class="stat summary-card" href="${route}"><span>${label}</span><strong>${totals[key]}</strong></a>`).join('');
  screen.innerHTML=head('Resumen de atención')+(cards?`<div class="stats dashboard-stats">${cards}</div>`:'')+
-  '<div class="actions section-actions">'+(has('view_inquiry')?btn('Mostrar QR de atención','attention-qr'):'')+
+  '<div class="actions section-actions">'+(has('view_inquiry')?link('Abrir agenda','solicitudes.html?vista=agenda')+btn('Mostrar QR de atención','attention-qr'):'')+
   (has('add_receipt')?link('Validar retiro de lentes','retiro.html'):'')+'</div>'+
   (orders?panel('Pedidos recientes',ordersTable(orders.results)):'');
 }
@@ -858,7 +889,8 @@ async function renderStaffSummary(){
 function ordersTable(rows,own=false){return table(['Orden','Cliente','Producto','Estado','Acción'],rows.map(o=>[esc(o.folio),esc(o.client_name),esc(Object.values(o.characteristics).join(' · ')),badge(o.status),`<div class="actions">${o.status==='Disponible para retiro'?(own?btn('Ver código de retiro','pickup-owner',o.id):link('Revisar retiro','recepcion.html?pedido='+o.id)):''}${!own&&!['Entregada','Cancelada'].includes(o.status)&&has('change_order')?btn('Actualizar','order-state',o.id)+btn('Cancelar orden','commerce-cancel-order',o.id):''}${o.status==='Entregada'?link('Documentos','documentos.html'):''}</div>`]));}
 async function modulePage(){
  if(page==='cotizaciones'){await renderQuotes();return;}
- const endpoint=endpoints[page],q=page==='clientes'&&params.get('q')?'?q='+encodeURIComponent(params.get('q')):page==='solicitudes'?'?'+new URLSearchParams([...params].filter(([k])=>['status','day','verification','agreement','reference'].includes(k))):page==='ordenes'&&params.get('status')?'?status='+encodeURIComponent(params.get('status')):'';
+ if(page==='solicitudes'){await renderIntake();return;}
+ const endpoint=endpoints[page],q=page==='clientes'&&params.get('q')?'?q='+encodeURIComponent(params.get('q')):page==='ordenes'&&params.get('status')?'?status='+encodeURIComponent(params.get('status')):'';
  const data=await list(endpoint+'/'+q);let body='',action='';
  if(page==='clientes'){
  action=has('add_client')?btn('Registrar cliente','client-new'):'';
@@ -868,20 +900,54 @@ async function modulePage(){
  body=table(['ID','Cliente','Emisión','Vigencia','Archivo'],data.results.map(r=>[esc(r.id),esc(r.client),esc(r.issued_on),badge(r.status),btn('Abrir autorizado','file','prescriptions/'+r.id+'/file/')]));
  }else if(page==='ordenes'||page==='recepcion')body=ordersTable(data.results);
  else if(page==='documentos')body=table(['Documento','Orden','Cliente','Fecha','Acción'],data.results.map(d=>[esc(d.id),esc(d.order_folio),esc(d.client_name),date(d.created_at),btn('Ver documento / PDF','file','receipts/'+d.id+'/pdf/')]));
- else if(page==='solicitudes'){
- action=btn('Mostrar QR de atención','attention-qr')+btn('Actualizar solicitudes','reload');
- body=form('inquiry-filter',select('status','Estado',[['','Todos'],['pendientes','Pendientes'],...['Nueva','En revisión','Contactada','Cerrada','Cancelada']],params.get('status')||'')+input('day','Fecha de recepción','date',params.get('day')||'','')+
- input('reference','Referencia de atención','search',params.get('reference')||'','maxlength="21" placeholder="AT-000123"'),'Filtrar')+
- table(['Referencia / recepción','Solicitante','Tipo / origen','Estado','Acción'],data.results.map(r=>[esc(r.public_reference)+'<br>'+date(r.created_at),esc(r.name),esc(r.kind_label)+'<br>'+esc(r.origin_label),badge(r.status),btn('Ver detalle','inquiry-detail',r.id)+(has('change_inquiry')?btn('Revisar estado','inquiry-state',r.id):'')]));
- }
  else if(page==='garantias'){
  action=has('add_warranty')?btn('Registrar solicitud','warranty-new'):'';
  body=table(['Folio','Orden','Tipo','Motivo','Estado','Acción'],data.results.map(w=>[esc(w.folio),esc(w.order),esc(w.kind),esc(w.reason),badge(w.status),has('change_warranty')?btn('Revisar','warranty-edit',w.id):'']));
  }else if(page==='inventario')body=table(['Artículo','Categoría','Cantidad','Acción'],data.results.map(i=>[esc(i.name),esc(i.category),esc(i.quantity),has('change_inventory')?btn('Actualizar cantidad','inventory-edit',i.id):'']));
  screen.innerHTML=head(names[page],'Registros del servidor. Se aplican permisos en cada operación.')+action+panel(names[page],body)+pages(data);
- if(page==='solicitudes'&&has('view_agendablock'))await renderAgendaBlocks();
  if(['ordenes','recepcion'].includes(page)&&has('add_receipt'))screen.insertAdjacentHTML('afterbegin',link('Validar retiro de lentes','retiro.html'));
  if(page==='documentos'&&has('change_siteconfiguration'))screen.innerHTML+=btn('Configurar garantía','settings');
+}
+function appointmentBadge(state){
+ const label=appointmentStates.includes(state)?state:'Histórica';
+ return '<span class="badge '+(['Confirmada','Reagendada','Finalizada'].includes(state)?'green':'amber')+'">'+esc(label)+'</span>';
+}
+async function renderIntake(){
+ const appointments=params.get('vista')==='agenda';
+ const keys=['status','day','verification','agreement','reference','period','client'];
+ const query=new URLSearchParams([...params].filter(([key])=>keys.includes(key)));
+ query.set('scope',appointments?'agenda':'requests');
+ const result=await list('inquiries/?'+query);
+ const header=appointments?'Agenda de atenciones':'Solicitudes y contactos';
+ const filter=form('inquiry-filter',
+  select('status','Estado',[['','Todos'],...(appointments?appointmentStates:[['pendientes','Pendientes'],'Nueva','En revisión','Contactada','Cerrada','Cancelada'])],params.get('status')||'')+
+  input('day',appointments?'Fecha de atención':'Fecha de recepción','date',params.get('day')||'','')+
+  (appointments?select('period','Período',[['upcoming','Desde hoy'],['all','Todo el historial']],params.get('period')||'upcoming'):'')+
+  input('reference',appointments?'Código de reserva':'Referencia de atención','search',params.get('reference')||'','maxlength="21" placeholder="AT-000123"'),'Filtrar');
+ const rows=appointments?
+  table(['Fecha y hora','Cliente','RUT','Teléfono','Servicio','Modalidad','Convenio','Estado','Acción'],result.results.map(r=>[
+   r.day?esc(r.day.split('-').reverse().join('/'))+'<br>'+esc((r.slot||'').slice(0,5)):'—',esc(r.name),esc(r.rut||'—'),esc(r.phone),
+   esc(r.service),esc(r.appointment_mode_label||'Particular')+(r.source==='qr'?'<br>Código QR':''),esc(r.agreement_name||'—'),
+   appointmentBadge(r.status),btn('Ver reserva','inquiry-detail',r.id)])):
+  table(['Referencia / recepción','Solicitante','Tipo / origen','Estado','Acción'],result.results.map(r=>[
+   esc(r.public_reference)+'<br>'+date(r.created_at),esc(r.name),esc(r.kind_label)+'<br>'+esc(r.origin_label),badge(r.status),
+   btn('Ver detalle','inquiry-detail',r.id)+(has('change_inquiry')?btn('Revisar estado','inquiry-state',r.id):'')]));
+ screen.innerHTML=head(header)+(appointments&&params.has('client')?note('Mostrando las reservas de la ficha seleccionada.'):'')+
+  '<div class="actions section-actions">'+(appointments?link('Solicitudes y contactos','solicitudes.html'):link('Abrir agenda','solicitudes.html?vista=agenda'))+
+  btn('Mostrar QR de atención','attention-qr')+btn('Actualizar','reload')+'</div>'+panel(appointments?'Reservas de atención':'Solicitudes recibidas',filter+(appointments?'<div class="agenda-reservations">'+rows+'</div>':rows))+pages(result);
+ if(appointments&&has('view_agendablock'))await renderAgendaBlocks();
+}
+function appointmentDetails(r){
+ const active=appointmentStates.slice(0,3).includes(r.status);
+ const canChange=has('change_inquiry')&&active;
+ const summary=[['Cliente',r.name],['RUT',r.rut||'—'],['Teléfono',r.phone],['Fecha',r.day?appointmentDate(r.day):'—'],
+  ['Hora',(r.slot||'').slice(0,5)],['Servicio',r.service],['Modalidad',r.appointment_mode_label],['Origen',r.origin_label],
+  ['Convenio',r.agreement_name||'—'],['Motivo',r.reason]];
+ return '<dl class="appointment-confirmation">'+summary.map(([label,value])=>'<div><dt>'+label+'</dt><dd>'+esc(value)+'</dd></div>').join('')+
+  '<div><dt>Estado</dt><dd>'+appointmentBadge(r.status)+'</dd></div></dl><div class="actions">'+
+  (canChange?(r.status!=='En atención'?btn('Reagendar','appointment-reschedule',r.id):'')+btn('Actualizar estado','appointment-status',r.id)+
+   btn('Cancelar reserva','appointment-cancel',r.id):'')+
+  (r.client&&has('view_client')?link('Ver ficha del cliente','detalle_cliente.html?cliente='+r.client):'')+'</div>';
 }
 async function renderAgendaBlocks(){
  const [rows,schedule]=await Promise.all([api('agenda/blocks/'),api('agenda/hours/')]);
@@ -895,7 +961,7 @@ async function renderAgendaBlocks(){
  screen.innerHTML+=panel('Administración de agenda',controls+history);
  const weekdays=['Lunes','Martes','Miércoles','Jueves','Viernes','Sábado','Domingo'];
  if(editable)screen.innerHTML+=panel('Horarios semanales',note('Escribe las horas en formato HH:MM separadas por coma. Deja un día vacío para cerrarlo. Las reservas existentes se conservan.')+
-  form('agenda-hours',weekdays.map((day,index)=>input('day_'+index,day,'text',(schedule.hours[index]||[]).join(', '),'maxlength="900"')).join(''),'Guardar horarios'));
+  form('agenda-hours',input('capacity','Cupos por horario','number',schedule.capacity,'required min="1" max="20"')+weekdays.map((day,index)=>input('day_'+index,day,'text',(schedule.hours[index]||[]).join(', '),'maxlength="900"')).join(''),'Guardar horarios'));
 }
 async function clientForm(id){
  const c=id?await api('clients/'+id+'/'):{};const agreements=await api('agreements/');
@@ -1040,8 +1106,9 @@ document.addEventListener('submit',async e=>{
   screen.innerHTML=head('Registro recibido')+note(r.detail)+`<p>Referencia privada para consultar el estado: <strong>${esc(r.reference)}</strong></p>`+link('Consultar estado','portal_convenios.html');return;
  }
  case 'agenda-hours':{
-  const hours=Object.fromEntries(Object.entries(data).map(([key,value])=>[key.slice(4),value.split(',').map(item=>item.trim()).filter(Boolean)]));
-  await api('agenda/hours/',{method:'PATCH',body:{hours}});break;
+  const hours=Object.fromEntries(Object.entries(data).filter(([key])=>key.startsWith('day_')).map(([key,value])=>
+   [key.slice(4),value.split(',').map(item=>item.trim()).filter(Boolean)]));
+  await api('agenda/hours/',{method:'PATCH',body:{hours,capacity:data.capacity}});break;
  }
  case 'representative-review':{if(data.approved==='false'&&!data.confirmed)throw new Error('Marca la confirmación para rechazar la solicitud.');const id=data.id;delete data.id;delete data.confirmed;data.identity_verified=!!data.identity_verified;await api('membership/queue/'+id+'/',{method:'POST',body:data});break;}
  case 'cart-add':{
@@ -1149,7 +1216,7 @@ document.addEventListener('submit',async e=>{
  case 'own-prescription':{const payload=new FormData(f);payload.delete('product');await api('my-prescriptions/',{method:'POST',body:payload});close();await productRequestForm(data.product);message('Receta guardada. Selecciona una vigente.');return;}
  case 'request-product':{if(!data.prescription)delete data.prescription;data.contact_authorized=!!data.contact_authorized;data.idempotency_key=f.dataset.key;const result=await api('product-requests/',{method:'POST',body:data});close();dialog('Solicitud registrada',note('Queda pendiente de revisión por el personal.')+`<p>Referencia: ${esc(result.reference)}</p>`);return;}
  case 'product':{const payload=new FormData(f),id=data.id;payload.delete('id');for(const field of ['brand','model','stock_category'])if(!payload.get(field))payload.set(field,'');payload.set('variants',JSON.stringify(data.variants.split(',').map(v=>v.trim()).filter(Boolean)));if(!payload.get('image').size)payload.delete('image');await api('catalog-management/'+(id?id+'/':''),{method:id?'PATCH':'POST',body:payload});break;}
- case 'inquiry-filter':{const filter=new URLSearchParams(data);for(const key of ['verification','agreement'])if(params.get(key))filter.set(key,params.get(key));location.href='solicitudes.html?'+filter;return;}
+ case 'inquiry-filter':{const filter=new URLSearchParams(data);for(const key of ['vista','verification','agreement','client'])if(params.get(key))filter.set(key,params.get(key));location.href='solicitudes.html?'+filter;return;}
  case 'agreement':{const id=data.id;delete data.id;for(const field of ['starts_on','ends_on'])data[field]=data[field]||null;await api('agreements/'+(id?id+'/':''),{method:id?'PATCH':'POST',body:data});break;}
  case 'quote-search':{const filter=new URLSearchParams();for(const [key,value] of Object.entries(data))if(value.trim())filter.set(key,value.trim());location.href='cotizaciones.html?'+filter;return;}
  case 'agreement-disable':{if(!data.confirmed)throw new Error('Confirma la desactivación antes de continuar.');await api('agreements/'+data.id+'/',{method:'PATCH',body:{active:false}});break;}
@@ -1157,12 +1224,19 @@ document.addEventListener('submit',async e=>{
  case 'agreement-review':{if(data.approved==='false'&&!data.confirmed)throw new Error('Marca la confirmación para rechazar la solicitud.');const id=data.id;delete data.id;delete data.confirmed;data.identity_verified=!!data.identity_verified;await api('agreement-verifications/'+id+'/',{method:'POST',body:data});break;}
  case 'agenda-block':{data.day=data.block_day;delete data.block_day;if(!data.slot)delete data.slot;await api('agenda/blocks/',{method:'POST',body:data});break;}
  case 'inquiry':{
-  const payload={...data,source:params.get('origen')==='qr'?'qr':'web',service:data.kind==='agenda'?'Atención agendada':'Contacto',
+  const {appointment_service,...fields}=data;
+  const payload={...fields,source:params.get('origen')==='qr'?'qr':'web',service:appointment_service||'Contacto',
    contact_authorized:!!data.contact_authorized,idempotency_key:f.dataset.key,day:data.day||null,slot:data.slot||null};
   const r=await api('public-attention/',{method:'POST',body:payload});
-  screen.innerHTML='<div class="confirmation-icon" aria-hidden="true">✓</div>'+head('Solicitud registrada con éxito')+
-   note(r.detail)+`<p>Referencia: <strong>${esc(r.public_reference)}</strong></p>`+link('Volver al inicio','index.html');return;
+  if(r.appointment){appointmentSuccess(r,params.get('origen')==='qr'?'formulario_remoto.html?origen=qr':undefined);return;}
+  screen.innerHTML='<div class="confirmation-icon" aria-hidden="true">✓</div>'+head('Solicitud registrada con éxito')+`<p>Referencia: <strong>${esc(r.public_reference)}</strong></p>`+link('Volver al inicio','index.html');return;
  }
+ case 'appointment-reschedule':
+  if(!data.day||!data.slot)throw new Error('Selecciona una fecha y una hora disponibles.');
+  await api('inquiries/'+data.id+'/',{method:'PATCH',body:{day:data.day,slot:data.slot}});break;
+ case 'appointment-update':
+  if(data.status==='Cancelada'&&!data.confirmed)throw new Error('Confirma la cancelación de la reserva.');
+  await api('inquiries/'+data.id+'/',{method:'PATCH',body:{status:data.status}});break;
  case 'client':{const id=data.id;delete data.id;data.consent=!!data.consent;data.active=data.active==='true';data.agreement=data.agreement||null;await api('clients/'+(id?id+'/':''),{method:id?'PATCH':'POST',body:data});break;}
  case 'recipe':await api('prescriptions/',{method:'POST',body:new FormData(f)});break;
  case 'quote':{const id=data.id;delete data.id;data.approved=!!data.approved;data.agreement=data.agreement||null;data.prescription=data.prescription||null;data.characteristics=data.product_type==='particular'?{frame:data.frame,crystal:data.crystal,focus:data.focus}:{security_model:data.frame,security_color:data.crystal,focus:data.focus};delete data.frame;delete data.crystal;delete data.focus;await api('quotes/'+(id?id+'/':''),{method:id?'PATCH':'POST',body:data});break;}
@@ -1176,6 +1250,7 @@ document.addEventListener('submit',async e=>{
   if(f.dataset.form==='inquiry'&&data.kind==='agenda'&&err.status===409){
    await refreshAppointmentCalendar();
   }
+  if(f.dataset.form==='appointment-reschedule'&&err.status===409)await f.refreshCalendar();
   if(f.dataset.form==='register'&&err.status===400){
    try{f.elements.challenge.value=(await api('register/')).challenge;}catch{/* Conserva la explicación del error original. */}
   }
@@ -1199,7 +1274,22 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-op]'
   try{window.print();}catch(e){done();throw e;}
   break;
  }
- case 'inquiry-detail':{const r=await api('inquiries/'+id+'/');dialog('Solicitud #'+r.id,`<dl><dt>Solicitante</dt><dd>${esc(r.name)}</dd><dt>Contacto</dt><dd>${esc(r.phone)} · ${esc(r.email||'No informado')}</dd><dt>Tipo y origen</dt><dd>${esc(r.kind)} · ${esc(r.origin_label||(r.source==='qr'?'Código QR':'Sitio web'))}</dd><dt>Recepción</dt><dd>${date(r.created_at)}</dd><dt>Atención solicitada</dt><dd>${esc(r.service)} · ${esc(r.day||'')} ${esc(r.slot||'')}</dd><dt>Motivo y observaciones</dt><dd>${esc(r.reason)}</dd><dt>Estado</dt><dd>${esc(r.status)}</dd></dl>${r.kind==='compra'?btn('Detalle de compra','purchase-detail',r.id):''}${r.agreement?`<p>Convenio ${esc(r.agreement_name||'asociado')} · ${esc(r.agreement_role)} · ${esc(r.verification_state)}</p>`:''}${r.verification_state==='pendiente'&&has('change_agreement')?(r.managed_union?link('Revisar afiliación en Sindicatos','sindicatos.html'):btn('Validar pertenencia','agreement-review',r.id)):''}${r.product?`<p>Producto de catálogo #${esc(r.product)}</p>`:''}${r.prescription&&has('view_prescription')?btn('Ver receta autorizada','file','prescriptions/'+r.prescription+'/file/'):''}${r.client?link('Revisar ficha asociada','detalle_cliente.html?cliente='+r.client):''}`);break;}
+ case 'appointment-reschedule':{
+  dialog('Reagendar atención',form('appointment-reschedule','<input name="id" type="hidden" value="'+esc(id)+'">'+appointmentCalendar(false),'Guardar nueva hora'));
+  const f=document.querySelector('[data-form=appointment-reschedule]');
+  f.refreshCalendar=mountAppointmentCalendar(f,f.querySelector('#appointment-calendar'));
+  await f.refreshCalendar();break;
+ }
+ case 'appointment-status':{
+  const row=await api('inquiries/'+id+'/');
+  const options=row.status==='En atención'?['Finalizada']:['En atención','Finalizada','No asistió'];
+  dialog('Actualizar estado de la atención',form('appointment-update','<input name="id" type="hidden" value="'+esc(id)+'">'+
+   select('status','Estado',options),'Guardar estado'));break;
+ }
+ case 'appointment-cancel':
+  dialog('Cancelar reserva',form('appointment-update','<input name="id" type="hidden" value="'+esc(id)+'"><input name="status" type="hidden" value="Cancelada">'+
+   check('confirmed','Confirmo la cancelación. El cupo volverá a estar disponible.'),'Cancelar reserva'));break;
+ case 'inquiry-detail':{const r=await api('inquiries/'+id+'/');if(r.kind==='agenda'){dialog('Reserva '+r.public_reference,appointmentDetails(r));break;}dialog('Solicitud #'+r.id,`<dl><dt>Solicitante</dt><dd>${esc(r.name)}</dd><dt>Contacto</dt><dd>${esc(r.phone)} · ${esc(r.email||'No informado')}</dd><dt>Tipo y origen</dt><dd>${esc(r.kind)} · ${esc(r.origin_label||(r.source==='qr'?'Código QR':'Sitio web'))}</dd><dt>Recepción</dt><dd>${date(r.created_at)}</dd><dt>Atención solicitada</dt><dd>${esc(r.service)} · ${esc(r.day||'')} ${esc(r.slot||'')}</dd><dt>Motivo y observaciones</dt><dd>${esc(r.reason)}</dd><dt>Estado</dt><dd>${esc(r.status)}</dd></dl>${r.kind==='compra'?btn('Detalle de compra','purchase-detail',r.id):''}${r.agreement?`<p>Convenio ${esc(r.agreement_name||'asociado')} · ${esc(r.agreement_role)} · ${esc(r.verification_state)}</p>`:''}${r.verification_state==='pendiente'&&has('change_agreement')?(r.managed_union?link('Revisar afiliación en Sindicatos','sindicatos.html'):btn('Validar pertenencia','agreement-review',r.id)):''}${r.product?`<p>Producto de catálogo #${esc(r.product)}</p>`:''}${r.prescription&&has('view_prescription')?btn('Ver receta autorizada','file','prescriptions/'+r.prescription+'/file/'):''}${r.client?link('Revisar ficha asociada','detalle_cliente.html?cliente='+r.client):''}`);break;}
  case 'logout':{
   await guard.transition(async()=>{
    const result=await api('logout/',{method:'POST',body:{}});

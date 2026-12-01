@@ -220,9 +220,16 @@ def public(request, purpose, token):
                 row, created = register_query(request, agreement, token)
     except IntegrityError:
         return private({'detail': 'El registro o el horario ya fue recibido. Comprueba tu referencia antes de repetir el envío.'}, 409)
+    from .agenda import AppointmentStatus, appointment_confirmation
+    if row.kind == 'agenda':
+        detail = ('¡Tu atención ha sido agendada correctamente!' if row.status == AppointmentStatus.CONFIRMED
+                  else 'Esta atención ya está registrada. Revisa su estado.')
+        return private({'reference': row.token, 'created': created, 'organization': agreement.name,
+            'classification': 'atencion_agendada', 'detail': detail,
+            'appointment': appointment_confirmation(row)}, 201 if created else 200)
     detail = ('Registro de trabajador recibido y asociado a tu organización. La pertenencia y el acceso quedan pendientes de validación. '
               'No se creó una cuenta ni se enviaron correos. La óptica coordinará el acceso individual.' if purpose == 'worker'
-              else 'Consulta recibida y asociada a tu organización. No crea una cuenta ni confirma una reserva de atención.')
+              else 'Consulta recibida y asociada a tu organización.')
     return private({'reference': row.token, 'created': created, 'organization': agreement.name,
         'classification': ('trabajador_sindicato' if agreement.has_managed_union else 'trabajador_convenio') if purpose == 'worker' else 'consulta_organizacion',
         'detail': detail}, 201 if created else 200)
@@ -289,6 +296,8 @@ def register_query(request, agreement, token):
     if request.data.get('privacy') is not True or request.data.get('privacy_version') != PRIVACY_VERSION:
         raise ValidationError('Acepta la política de privacidad vigente.')
     fields = ['kind', 'name', 'email', 'phone', 'service', 'reason', 'day', 'slot', 'contact_authorized', 'idempotency_key']
+    if request.data['kind'] == 'agenda':
+        fields.append('registration_rut')
     form = InquirySerializer(data={key: request.data[key] for key in fields if key in request.data})
     form.is_valid(raise_exception=True)
     data = {**form.validated_data, 'agreement': agreement, 'source': 'qr', 'privacy_version': PRIVACY_VERSION}

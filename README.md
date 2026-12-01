@@ -217,7 +217,9 @@ La organización y verificación de la ubicación principal se documentan en [FI
 
 ## Atención mediante QR
 
-El panel Resumen y Solicitudes recibidas incluyen **Mostrar QR de atención**. El formulario público existente permite contacto, solicitud de hora, orientación o registro de cliente. Las entradas llegan a MariaDB; el registro de cliente crea una ficha inactiva hasta revisión, sin cuenta autenticada ni autorización de promociones. Un RUT existente nunca se actualiza silenciosamente desde el formulario público.
+El panel del personal permite abrir **Agenda de atenciones** y compartir el QR público. Al usar **Solicitar atención**, el cliente elige servicio y horario, recibe confirmación inmediata con un código y ocupa un cupo en MariaDB. La agenda permite consultar, reagendar y cancelar con auditoría. Las consultas de contacto se guardan por separado y no ocupan cupos. La afiliación validada sigue siendo necesaria para acceder a beneficios de convenio.
+
+La disponibilidad abarca los próximos 30 días a la hora de Chile. El personal puede configurar entre 1 y 20 cupos por horario, ajustar los horarios semanales y bloquear días u horas. La migración `0022_agenda_confirmada` conserva los registros existentes y marca como confirmadas las solicitudes históricas que ya tenían un cupo reservado. Realiza un respaldo antes de aplicarla.
 
 En el equipo de demostración, ejecutar `Iniciar_Atencion_QR.cmd`: prepara los servicios y abre las herramientas disponibles. La URL temporal se obtiene con `cf tunnels quick-start` y se actualiza centralmente; nunca se genera un QR con localhost. `Detener_Atencion_QR.cmd` cierra el acceso público. El túnel también se cierra automáticamente a las dos horas.
 
