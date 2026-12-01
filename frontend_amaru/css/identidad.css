@@ -230,6 +230,10 @@ form[aria-busy="true"] .form-feedback::before { content: ""; display: inline-blo
 .cart-product div { min-width: 0; overflow-wrap: anywhere; }
 .checkout-totals { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px 20px; max-width: 600px; }
 .checkout-totals dd { text-align: right; margin: 0; }
+.checkout-totals dd:last-child { font-size: 1.1rem; }
+.checkout-customer { margin-block: 0 8px; overflow-wrap: anywhere; }
+.checkout-agreement, .checkout-consent { margin-block: 0; color: var(--muted); }
+.checkout-consent { font-size: .9rem; }
 @media(max-width: 600px) {
  .cart-product img { width: 56px; height: 50px; }
 }

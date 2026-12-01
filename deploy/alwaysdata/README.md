@@ -104,7 +104,7 @@ Los comprobantes de hasta 5 MB se almacenan en el MEDIA_ROOT privado del perfil 
 Se conserva el esquema de static-releases por versión Git y recarga explícita del proceso WSGI. Después de reiniciar, comprueba los SHA-256 de server.js, commercial.js y los CSS, inicia sesión en Chrome y verifica inventario, beneficios, carrito y comprobantes. Consulta [el procedimiento completo](../../docs/COMERCIO_INVENTARIO.md).
 # Checkout integrado
 
-La migración 0016 agrega la habilitación de precio académico directo en Product, inicialmente desactivada. Respalda MariaDB, revisa el plan y aplica la migración antes de activar la versión WSGI. El seed académico habilita solo los accesorios ficticios. Conserva el almacenamiento privado de comprobantes. Verifica desde Chrome el recorrido completo de `/app/carrito.html` siguiendo [la documentación del checkout](../../docs/CHECKOUT_ACADEMICO.md).
+El checkout de demostración utiliza el precio registrado, la variante activa y el stock disponible. El perfil académico permite la compra simulada sin receta mediante `ACADEMIC_CHECKOUT_WITHOUT_PRESCRIPTION`. Los comprobantes se almacenan de forma privada y el pago sigue sujeto a revisión. Verifica en Chrome el recorrido desde el catálogo hasta el envío del voucher. [Documentación del checkout](../../docs/CHECKOUT_ACADEMICO.md)
 
 ## Dos QR por organización
 

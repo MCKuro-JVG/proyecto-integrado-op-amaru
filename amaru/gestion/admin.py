@@ -142,7 +142,10 @@ class AgreementAdmin(LoggedAdmin):
 
 for m in [Prescription,Request,Quote,Order,Warranty,Receipt,Consent]:admin.site.register(m,ReadOnlyAdmin)
 admin.site.register(Audit,AuditAdmin)
-admin.site.register(Product,LoggedAdmin)
+@admin.register(Product)
+class ProductAdmin(LoggedAdmin):
+    exclude = ('direct_checkout',)
+
 @admin.register(Inquiry)
 class InquiryAdmin(ReadOnlyAdmin):
     list_display = ('public_reference', 'name', 'kind', 'day', 'slot', 'status')

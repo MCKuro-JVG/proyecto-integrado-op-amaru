@@ -94,6 +94,7 @@ SECURE_HSTS_PRELOAD = not DEBUG
 ATTENTION_PUBLIC_BASE_URL = os.getenv('ATTENTION_PUBLIC_BASE_URL', '')
 ATTENTION_URL_FILE = os.getenv('ATTENTION_URL_FILE', str(BASE_DIR.parent / '.tools/attention/public-url.json'))
 ATTENTION_RATE_LIMIT = 15
+ACADEMIC_CHECKOUT_WITHOUT_PRESCRIPTION = os.getenv('ACADEMIC_CHECKOUT_WITHOUT_PRESCRIPTION', 'false').lower() == 'true'
 
 # Vacío conserva el año calendario hasta que Ópticas Amaru confirme su política.
 PRESCRIPTION_VALIDITY_DAYS = int(os.environ["PRESCRIPTION_VALIDITY_DAYS"]) if os.getenv("PRESCRIPTION_VALIDITY_DAYS") else None

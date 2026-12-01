@@ -10,6 +10,7 @@ if(!guard||guard.blocked){
 }
 const screen=document.getElementById('screen'),page=document.body.dataset.page;
 const params=new URLSearchParams(location.search);
+let cartRenderVersion=0;
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let session,csrf='',signature='',review=null,qrRefresh=null,refreshAppointmentCalendar;
 const appointmentStates=['Confirmada','Reagendada','En atención','Finalizada','Cancelada','No asistió'];
@@ -330,7 +331,7 @@ const opticalCategories=[
  ['repuesto','Accesorios','accesorios']
 ];
 function catalogPrice(product){
- if(product.reference_price==null)return '<p class="store-price">Precio por confirmar</p>';
+ if(product.reference_price==null)return '<p class="store-price">Sin precio registrado</p>';
  const discount=product.catalog_price!=null&&Number(product.catalog_price)<Number(product.reference_price);
  return '<p class="store-price">'+(discount?'<del>'+currency(product.reference_price)+'</del> ':'')+
   '<strong>'+currency(discount?product.catalog_price:product.reference_price)+'</strong></p>'+
@@ -346,7 +347,7 @@ function catalogCard(product, featured=false){
   ${product.image_url?'':'<small>Imagen ilustrativa</small>'}</a><div class="store-product-content">
   <p class="store-product-category">${esc([product.sku,product.brand_name,product.model_name].filter(Boolean).join(' · '))}</p>
   <h3><a href="${details}">${esc(title)}</a></h3>${catalogPrice(product)}
-  <div class="store-tags"><span class="store-tag ${product.availability==='out'?'store-tag-muted':''}">${availability}</span>${sampleProduct(product)?'<span class="store-tag store-tag-muted">Artículo de muestra</span>':''}${product.requires_prescription?'<span class="store-tag store-tag-muted">Requiere receta</span>':''}</div>
+  <div class="store-tags"><span class="store-tag ${product.availability==='out'?'store-tag-muted':''}">${availability}</span>${sampleProduct(product)?'<span class="store-tag store-tag-muted">Artículo de muestra</span>':''}${product.requires_prescription&&!session.academic_checkout_without_prescription?'<span class="store-tag store-tag-muted">Requiere receta</span>':''}</div>
   <div class="actions">${link('Ver detalles',details)}${!featured&&product.availability!=='out'?link('Agregar al carrito',details+'#seleccion'):''}</div></div></article>`;
 }
 function sampleProduct(product){return product?.sku?.startsWith('DEMO-');}
@@ -435,12 +436,11 @@ async function productForm(id){
   select('model','Modelo',[['','Sin modelo'],...models.results.filter(m=>!p.brand||m.brand===p.brand).map(m=>[m.id,m.name])],p.model)+
   select('stock_category','Categoría de inventario',[['','Sin categoría'],...dynamicCategories.results.map(c=>[c.id,c.name])],p.stock_category)+
   input('material','Material','text',p.material,'maxlength="120"')+
-  input('reference_price','Precio ficticio CLP','number',p.reference_price??'','min="0" step="1"')+
-  select('direct_checkout','Pago académico desde carrito',[['false','Requiere confirmación previa'],['true','Precio habilitado para checkout']],String(p.direct_checkout??false))+
+  input('reference_price','Precio CLP','number',p.reference_price??'','min="0" step="1"')+
   input('image','Imagen JPG o PNG','file','','accept="image/jpeg,image/png"')+
   select('active','Visibilidad',[['true','Activo'],['false','Desactivado']],String(p.active??true))+
   select('mining_only','Catálogo',[['false','General'],['true','Exclusivo de lentes mineros']],String(p.mining_only??false))+
-  select('requires_prescription','Receta',[['false','No exige receta'],['true','Exige receta vigente']],String(p.requires_prescription??false))));
+  select('requires_prescription','Receta para uso comercial',[['false','No exige receta'],['true','Exige receta vigente']],String(p.requires_prescription??false))));
 }
 function statusTag(label,state){
  return '<span class="status-tag status-tag--'+state+'">'+esc(label)+'</span>';
@@ -578,13 +578,12 @@ async function renderProduct(){
  const detailRows=[['Código',p.sku],['Marca',p.brand_name],['Modelo',p.model_name],['Material',p.material],
   ['Categoría',p.stock_category_name||categories.find(([value])=>value===p.category)?.[1]],['Color',p.color],
   ['Tipo de lente',p.lens_type],['Tipo de cristal',p.crystal],['Tratamientos',p.treatments],['Disponibilidad',stockLabel(p)],
-  ['Receta',p.requires_prescription?'Requerida':'No requerida']];
+  ['Receta',p.requires_prescription?(session.academic_checkout_without_prescription?'Opcional en la demostración':'Requerida'):'']];
  screen.innerHTML='<nav class="product-breadcrumb" aria-label="Ubicación"><a href="catalogo.html'+(p.mining_only?'?scope=mining':'')+'">Catálogo</a></nav>'+head(productTitle(p),sampleProduct(p)?'Artículo de muestra':'')+
   '<section class="product-detail-grid"><figure><img class="catalog-detail-image" data-detail-photo width="440" height="440" alt=""><figcaption data-photo-caption></figcaption></figure><div>'+
   (p.description?'<p>'+esc(p.description)+'</p>':'')+catalogPrice(p)+'<dl class="product-specifications">'+
   detailRows.filter(([,value])=>value).map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')+
   '<div data-option-size hidden><dt>Tamaño</dt><dd></dd></div></dl>'+
-  (p.requires_prescription?note('Requiere una receta vigente.'): '')+
   '<div id="seleccion">'+(variants.length?form('cart-add',`<input name="product" type="hidden" value="${p.id}">`+
    select('variant',variantLabel,variants)+input('quantity','Cantidad','number',1,'required min="1" max="99" step="1"'),'Agregar al carrito'):note('No disponible. Consulta por alternativas.'))+'</div></div></section>';
  const choice=screen.querySelector('[name=variant]');
@@ -610,13 +609,14 @@ async function checkoutKey(payload){
  const key=crypto.randomUUID();sessionStorage.setItem('amaru-checkout-attempt',JSON.stringify({signature,key}));return key;
 }
 async function renderCart(){
+ const version=++cartRenderVersion;
  if(params.get('pago')){if(!session.authenticated){loginForm();return;}if(!session.client_active&&!has('view_transferpayment')){screen.innerHTML=head('Mis pagos')+accountStatus();return;}await commercial.checkoutPage(params.get('pago'));return;}
  if(params.get('solicitud')){
   if(!session.authenticated){loginForm();return;}
   const r=await api('purchases/'+encodeURIComponent(params.get('solicitud'))+'/');
   if(r.payment){location.replace('carrito.html?pago='+r.payment);return;}
   screen.innerHTML=head('Revisión previa al pago')+commercial.checkoutSteps(1)+
-   note(r.prescription?'Recibimos tu selección y tu receta privada. Cuando la óptica revise la receta y confirme el monto, podrás retomar la compra aquí o desde Mis pedidos.':'Recibimos tu selección. Cuando la óptica confirme el monto y las existencias, podrás retomar la compra aquí o desde Mis pedidos.')+
+   note('Recibimos tu solicitud de cotización. Puedes consultar su estado aquí o en Mis pedidos.')+
    note('Referencia: '+r.reference+' · Estado: '+r.state)+panel('Productos',table(['Producto','Variante','Cantidad'],r.items.map(i=>[esc(i.product_name),esc(i.variant||'Modelo único'),i.quantity])))+
    btn('Comprobar si el pago está disponible','reload')+link('Mis pedidos','consulta.html')+link('Volver al carrito','carrito.html');return;
  }
@@ -625,9 +625,9 @@ async function renderCart(){
  const continueShopping=link('Seguir explorando','catalogo.html');
  if(!items.length){screen.innerHTML+='<section class="empty empty-cart"><p>Tu carrito está vacío</p><div class="actions">'+continueShopping+
   (session.client_active?link('Retomar mis pagos','pagos.html'):'')+'</div></section>';return;}
- screen.innerHTML+=continueShopping;
  const ids=[...new Set(items.map(i=>i.product))];
  const {results}=await api('products/?ids='+ids.join(','));
+ if(version!==cartRenderVersion)return;
  const products=new Map(results.map(p=>[p.id,p]));
  const invalid=items.some(i=>!products.has(i.product)||!(products.get(i.product).variants?.length?products.get(i.product).variants:['']).includes(i.variant));
  const rows=items.map((i,index)=>{
@@ -635,49 +635,54 @@ async function renderCart(){
   const photo=p?.variant_options?.find(option=>option.label===i.variant)?.image_url||p?.image_url;
   return ['<div class="cart-product">'+(photo?'<img src="'+esc(guard.resource(photo))+'" alt="">':'')+'<div>'+esc(productTitle(p))+'<br><small>'+esc([...new Set([i.variant,p?.lens_type,p?.crystal,p?.color,p?.treatments].filter(Boolean))].join(' · '))+'</small></div></div>',
    `<input aria-label="Cantidad de ${esc(p?.name||'producto')}" type="number" min="1" max="99" value="${i.quantity}" data-cart-index="${index}">`,
-   price==null?'Por confirmar':currency(price),price==null?'Por confirmar':currency(price*i.quantity),p?.requires_prescription?'Revisión de receta vigente':'No requiere',btn('Quitar','cart-remove',index)];
+   price==null?'Sin precio':currency(price),price==null?'—':currency(price*i.quantity),btn('Quitar','cart-remove',index)];
  });
- screen.innerHTML+=panel('Productos seleccionados',table(['Producto y características','Cantidad','Precio unitario','Subtotal','Receta','Acción'],rows));
+ screen.innerHTML+=panel('Productos seleccionados',table(['Producto y características','Cantidad','Precio unitario','Subtotal','Acción'],rows));
  const quantity=items.reduce((total,item)=>total+item.quantity,0);
  const totalKnown=!invalid&&items.every(item=>products.get(item.product).reference_price!=null);
  const subtotal=totalKnown?items.reduce((total,item)=>total+Number(products.get(item.product).reference_price)*item.quantity,0):null;
- const previewPending=subtotal===null||items.some(item=>!products.get(item.product)?.direct_checkout||products.get(item.product).requires_prescription);
- const fallbackTotals=panel('Resumen de compra',cartTotals(quantity,subtotal,previewPending?null:subtotal,0)+
-  (session.authenticated?'':'<p>Inicia sesión para comprobar los beneficios aplicables.</p>'));
+ const fallbackTotals=panel('Resumen de compra',cartTotals(quantity,subtotal,subtotal,0));
  if(invalid){screen.innerHTML+=fallbackTotals+note('Quita o reemplaza los productos y variantes que ya no están disponibles.');return;}
  if(!session.authenticated){screen.innerHTML+=fallbackTotals+panel('Identificación',note('Inicia sesión con tu cuenta de cliente para continuar al pago.')+loginFields()+registrationLink);return;}
  if(!session.client_active){screen.innerHTML+=fallbackTotals+accountStatus();return;}
- const [profile,recipes]=await Promise.all([api('checkout/'),api('my-prescriptions/')]);
- const needsRecipe=items.some(i=>products.get(i.product).requires_prescription);
- let pricing=null,priceError='';
- try{pricing=await api('checkout-preview/',{method:'POST',body:{items,mode:'compra',reason:'Vista previa del carrito',contact_authorized:true,idempotency_key:crypto.randomUUID()}});}catch(e){priceError=e.message;}
- const ready=pricing&&!pricing.pending&&Number(pricing.amount)>0&&!pricing.blockers.length&&!pricing.review.length;
+
+ const [profile,checked]=await Promise.all([api('checkout/'),
+  api('checkout-preview/',{method:'POST',body:{items}}).then(pricing=>({pricing})).catch(error=>({priceError:error.message}))]);
+ const {pricing,priceError}=checked;
+ if(version!==cartRenderVersion)return;
+ const ready=pricing?.can_pay===true;
+ const needsRecipe=pricing?.recipe_review===true;
+ const canQuote=pricing&&!pricing.blockers.length&&!ready;
+ const recipes=needsRecipe&&canQuote?await api('my-prescriptions/'):null;
+ if(version!==cartRenderVersion)return;
  const issues=[...(pricing?.blockers||[]),...(pricing?.review||[])];
- const canReview=pricing&&!pricing.blockers.length;
- screen.innerHTML+=panel('Resumen de compra',`<p>${esc(profile.name)} · ${esc(profile.phone)} · ${esc(profile.email||'Sin correo')}</p>`+
-  note(profile.agreement?'Convenio validado y vigente: '+profile.agreement:'Atención particular')+
-  cartTotals(quantity,pricing&&!pricing.pending?pricing.original:subtotal,ready?pricing.amount:null,pricing?.benefit?.discount,pricing?.benefit?.name)+
-  (pricing?.benefits?.length?'<details class="checkout-benefits"><summary>Beneficios para esta selección</summary><p>Se aplica automáticamente el mayor descuento compatible.</p><ul>'+
-   pricing.benefits.map(b=>'<li>'+esc(b.name)+' · '+esc(b.compatible?currency(b.discount):b.reason)+'</li>').join('')+'</ul></details>':'')+
-  (issues.length?'<div class="notice"><strong>'+ (canReview?'Qué falta para continuar al pago':'Ajusta tu selección') +'</strong><ul>'+issues.map(issue=>'<li>'+esc(issue)+'</li>').join('')+'</ul></div>':
-   note(ready?'Volveremos a comprobar los precios, beneficios y disponibilidad al continuar.':priceError||'La óptica debe confirmar el total antes de habilitar la transferencia.'))+
-  (needsRecipe?note('Adjunta o selecciona tu receta vigente para enviarla a revisión. La carga por sí sola no sustituye la revisión óptica.'):'')+
-  note('Pago de demostración académica. No realizar transferencias reales.')+
-  form('checkout',hidden('mode','compra')+(needsRecipe?select('prescription','Receta privada',[['','Selecciona una receta vigente'],...recipes.map(r=>[r.id,'Receta del '+r.issued_on])]):'')+
-   area('reason','Observaciones','Confirmo mi selección académica del catálogo.')+check('contact_authorized','Autorizo el contacto para gestionar esta operación.')+
-   (ready?check('confirmed','Confirmo los productos, cantidades y total mostrados. Entiendo que es una demostración sin transferencias reales.'):'') ,'Continuar al pago')+
-  '<details><summary>Adjuntar receta privada</summary>'+form('cart-recipe',input('issued_on','Fecha de emisión','date')+input('file','JPG, PNG o PDF','file','','required accept=".jpg,.jpeg,.png,.pdf"'),'Guardar receta')+'</details>'+link('Agendar evaluación','formulario_remoto.html'));
- const checkout=screen.querySelector('[data-form=checkout]');checkout.dataset.expected=pricing?.amount||'';
- checkout.dataset.direct=ready?'1':'0';checkout.querySelector('[type=submit]').disabled=!ready;
- if(canReview)checkout.querySelector('.form-actions').insertAdjacentHTML('beforeend','<button type="submit" class="button soft" data-checkout-review>'+(ready?'Solicitar cotización':'Solicitar revisión previa')+'</button>');
- if(needsRecipe)checkout.elements.prescription.required=true;
- checkout.elements.contact_authorized.required=true;
+ if(pricing?.amount!=null&&Number(pricing.amount)===0)issues.push('El total es $0. Esta selección no requiere transferencia.');
+ const feedback=priceError?note(priceError):issues.length?
+  '<div class="notice"><ul>'+issues.map(issue=>'<li>'+esc(issue)+'</li>').join('')+'</ul></div>':'';
+ const authorizesContact='<p class="checkout-consent wide">'+
+  (ready?'Al continuar, confirmas el total y autorizas el contacto para gestionar la compra.':'Al solicitar una cotización, autorizas el contacto para gestionarla.')+'</p>';
+ const submit=ready?form('checkout',authorizesContact,'Continuar al pago'):canQuote?
+  form('checkout',(needsRecipe?select('prescription','Receta para revisión',[['','Selecciona una receta vigente'],...recipes.map(r=>[r.id,'Receta del '+r.issued_on])]):'')+
+   authorizesContact,'Solicitar cotización'):'';
+ const upload=needsRecipe&&canQuote?'<details><summary>Adjuntar receta privada</summary>'+
+  form('cart-recipe',input('issued_on','Fecha de emisión','date')+
+  input('file','JPG, PNG o PDF','file','','required accept=".jpg,.jpeg,.png,.pdf"'),'Guardar receta')+'</details>':'';
+ screen.innerHTML+=panel('Resumen de compra',
+  '<p class="checkout-customer"><strong>'+esc(profile.name)+'</strong>'+[profile.phone,profile.email].filter(Boolean).map(value=>' · '+esc(value)).join('')+'</p>'+
+  (pricing?.benefit?.name&&profile.agreement?'<p class="checkout-agreement">'+esc(profile.agreement)+'</p>':'')+
+  cartTotals(quantity,pricing?.original??subtotal,pricing?.amount??null,pricing?.discount??null,pricing?.benefit?.name)+feedback+submit+upload);
+ const checkout=screen.querySelector('[data-form=checkout]');
+ if(checkout){
+  checkout.dataset.expected=pricing?.amount||'';
+  checkout.dataset.direct=ready?'1':'0';
+  if(needsRecipe&&checkout.elements.prescription)checkout.elements.prescription.required=true;
+ }
 }
 function cartTotals(quantity,subtotal,total,discount,benefit){
  return '<dl class="checkout-totals"><dt>Unidades</dt><dd>'+quantity+'</dd><dt>Subtotal</dt><dd>'+
-  (subtotal===null?'Pendiente de confirmación':currency(subtotal))+'</dd><dt>Descuento</dt><dd>'+esc(benefit?benefit+' · ':'')+
-  (discount==null?'Por confirmar':currency(discount))+'</dd><dt>Total en CLP</dt><dd><strong>'+
-  (total===null?'Pendiente de confirmación':currency(total))+'</strong></dd></dl>';
+  (subtotal===null?'—':currency(subtotal))+'</dd><dt>Descuento</dt><dd>'+esc(benefit?benefit+' · ':'')+
+  (discount==null?'—':currency(discount))+'</dd><dt>Total en CLP</dt><dd><strong>'+
+  (total===null?'—':currency(total))+'</strong></dd></dl>';
 }
 async function purchaseDetail(id){
  const purchase=await api('purchases/'+id+'/');
@@ -1122,9 +1127,10 @@ document.addEventListener('submit',async e=>{
  }
  case 'cart-recipe':await api('my-prescriptions/',{method:'POST',body:new FormData(f)});await renderCart();message('Receta privada guardada. Selecciónala para continuar.');return;
  case 'checkout':{
-  const direct=!e.submitter?.hasAttribute('data-checkout-review');
-  if(direct&&(f.dataset.direct!=='1'||!data.confirmed))throw new Error('Confirma la selección y el total. Si falta una revisión, solicita confirmación previa.');
-  const payload={...data,mode:direct?'compra':'cotizacion',items:readCart(),contact_authorized:!!data.contact_authorized,confirmed:!!data.confirmed};
+  const direct=f.dataset.direct==='1';
+  const payload={...data,mode:direct?'compra':'cotizacion',items:readCart(),contact_authorized:true,
+   reason:direct?'Compra de catálogo confirmada por el cliente.':'Cotización solicitada desde el carrito.'};
+  if(direct)payload.confirmed=true;
   if(!payload.prescription)delete payload.prescription;
   if(direct)payload.expected_amount=f.dataset.expected;
   payload.idempotency_key=await checkoutKey(payload);

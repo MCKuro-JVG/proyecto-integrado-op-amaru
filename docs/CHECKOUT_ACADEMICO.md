@@ -2,17 +2,19 @@
 
 El cliente completa el recorrido en `/app/carrito.html`: selección → transferencia bancaria → envío del comprobante. Se reutilizan las solicitudes, cotizaciones, pagos, documentos privados, revisión y reservas de inventario existentes. No se implementan cobros ni conexión bancaria real.
 
-## Habilitar un producto
+## Configuración académica
 
-En Administración de catálogo, una cuenta con permiso para modificar productos configura un precio positivo y selecciona **Pago académico desde carrito → Precio habilitado para checkout**. La migración `0016_precio_checkout_academico` agrega `Product.direct_checkout`, desactivado por defecto, sin crear tablas ni cambiar precios anteriores. El comando de demostración habilita únicamente los accesorios ficticios `DEMO-COM-*`.
+El checkout utiliza el precio registrado en `Product.reference_price`. Un artículo activo entra al checkout cuando tiene una variante vigente, existencias suficientes y un precio registrado. El campo histórico `direct_checkout` se conserva por compatibilidad y ya no interviene en esta decisión.
 
-La selección necesita variantes inventariables activas y existencias suficientes. Los productos con receta conservan la revisión óptica previa, incluso si se cargó un archivo vigente. Los productos sin precio habilitado pasan por **Solicitar revisión previa**. El cliente puede consultar esa revisión desde Mis pedidos y retomar el pago cuando el personal lo confirme. Una carga de receta no constituye revisión profesional.
+`ACADEMIC_CHECKOUT_WITHOUT_PRESCRIPTION=True` permite la compra simulada sin receta. El perfil académico de alwaysdata lo habilita por defecto y exige una base de datos de demostración independiente. En el perfil general el valor predeterminado es `False` y los artículos con indicación de receta conservan el flujo de revisión óptica. Para replicar la demostración localmente, establece el valor en el entorno de pruebas antes de iniciar Django. El checkout académico conserva el estado clínico de las recetas existentes y permite guardarlas de forma opcional en **Mi cuenta**.
+
+Si falta un precio, el carrito informa qué producto necesita una cotización. Si no hay unidades suficientes, informa qué cantidad debe ajustarse. Para una selección cuyo total llegue a $0, el checkout indica que no se requiere una transferencia.
 
 ## Recorrido del cliente
 
 1. Inicia sesión con una cuenta de cliente activa. Selecciona un producto y variante en el catálogo y agrégalo al carrito.
-2. Mi carrito muestra imagen, características, cantidad, precio unitario, subtotal, beneficio elegible, receta requerida y total CLP calculado por Django.
-3. Autoriza el contacto y confirma la selección y el total. Pulsa **Continuar al pago**. También se conserva la alternativa de solicitar cotización sin pagar.
+2. Mi carrito muestra los productos, cantidades, precios, subtotal, descuento y total en CLP. Django calcula los importes y aplica automáticamente el beneficio autorizado más favorable. Sin beneficio, el descuento aparece como $0.
+3. Pulsa **Continuar al pago** para confirmar el total y autorizar el contacto sobre esta compra. Django vuelve a validar disponibilidad, precio y beneficios antes de generar la transferencia.
 4. **Finalizar compra** muestra los tres pasos, el folio, la referencia, el total exacto y los datos bancarios inoperativos, con botones para copiar. Nunca se muestran instrucciones operativas de pago real.
 5. En **Subir comprobante de transferencia**, selecciona JPG, JPEG, PNG o PDF de hasta 5 MB. Se muestran el nombre y la vista previa de imágenes; puedes reemplazarlo antes del envío.
 6. Pulsa **Enviar comprobante de pago**. Django valida el contenido real, conserva el archivo en almacenamiento privado y cambia el pago a Comprobante enviado, pendiente de revisión.
@@ -38,4 +40,4 @@ Los pagos reales permanecerán deshabilitados hasta una aprobación empresarial 
 
 Ejecuta las pruebas Django de `gestion.test_checkout` y la suite completa antes de publicar. La revisión funcional debe empezar en el catálogo y pasar por el botón de pago del carrito, sin crear cotizaciones manualmente mediante herramientas externas. Comprueba rechazo, reenvío, aprobación, persistencia al volver a iniciar sesión y ausencia de órdenes duplicadas. Usa únicamente datos ficticios.
 
-Antes de aplicar la migración 0016, respalda MariaDB y revisa `migrate --plan`. Publica estáticos en una nueva raíz versionada, conserva la anterior, recarga WSGI y verifica los archivos servidos y el recorrido sobre HTTPS.
+La simplificación del checkout no requiere migraciones. Comprueba el plan antes de publicar. Publica estáticos en una nueva raíz versionada, conserva la anterior, recarga WSGI y verifica los archivos servidos y el recorrido sobre HTTPS.
