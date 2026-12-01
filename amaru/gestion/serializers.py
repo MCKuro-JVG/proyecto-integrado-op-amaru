@@ -205,6 +205,12 @@ class WarrantySerializer(serializers.ModelSerializer):
 
 class InquirySerializer(serializers.ModelSerializer):
     public_reference = serializers.CharField(read_only=True)
+    appointment_mode_label = serializers.CharField(source='get_appointment_mode_display', read_only=True)
+    rut = serializers.SerializerMethodField()
+
+    def get_rut(self, row):
+        return row.registration_rut or (row.client.rut if row.client else '')
+
     kind_label = serializers.CharField(source='get_kind_display', read_only=True)
     origin_label = serializers.CharField(source='get_origin_display', read_only=True)
     managed_union = serializers.BooleanField(source='agreement.has_managed_union', read_only=True, default=False)
@@ -213,7 +219,7 @@ class InquirySerializer(serializers.ModelSerializer):
     website=serializers.CharField(required=False,allow_blank=True,write_only=True,max_length=200)
     class Meta:
         model=Inquiry
-        fields=['id','token','public_reference','idempotency_key','kind','kind_label','name','phone','email','service','reason','contact_authorized','day','slot','status','created_at','source','origin','origin_label','registration_rut','client','product','prescription','agreement_code','agreement','agreement_name','managed_union','agreement_role','verification_state','verification_method','verification_note','verified_at','website']
+        fields=['id','token','public_reference','idempotency_key','kind','kind_label','name','phone','email','service','reason','contact_authorized','day','slot','status','created_at','source','origin','origin_label','registration_rut','rut','appointment_mode_label','client','product','prescription','agreement_code','agreement','agreement_name','managed_union','agreement_role','verification_state','verification_method','verification_note','verified_at','website']
         read_only_fields=['token','status','created_at','client','product','prescription','agreement','origin','verification_state','verification_method','verification_note','verified_at']
         extra_kwargs={'idempotency_key':{'validators':[]},'email':{'required':False,'allow_blank':True},'reason':{'trim_whitespace':True}}
     def validate(self,data):
@@ -224,7 +230,7 @@ class InquirySerializer(serializers.ModelSerializer):
             if not data.get('day') or not data.get('slot'): raise serializers.ValidationError('Seleccione fecha y horario.')
             if data['day']<timezone.localdate(): raise serializers.ValidationError('La fecha no puede ser pasada.')
             if data['slot'].second or data['slot'].microsecond:
-                raise serializers.ValidationError('Horario fuera de la agenda académica.')
+                raise serializers.ValidationError('Selecciona un horario disponible.')
         else: data.update(day=None,slot=None)
         if len(data['name'].strip())<3 or len(data['reason'].strip())<5:
             raise serializers.ValidationError('Complete nombre y motivo de la consulta.')
@@ -234,10 +240,10 @@ class InquirySerializer(serializers.ModelSerializer):
             raise serializers.ValidationError('Teléfono inválido: utilice entre 8 y 15 dígitos.')
         if not data.get('contact_authorized'): raise serializers.ValidationError('Debe autorizar el contacto para gestionar esta solicitud.')
         rut=data.get('registration_rut','')
-        if data['kind']=='registro':
+        if data['kind']=='registro' or (data['kind']=='agenda' and rut):
             try: data['registration_rut']=normalize_rut(rut)
             except ModelValidationError as exc: raise serializers.ValidationError({'registration_rut':'Ingresa un RUT válido.'}) from exc
-        elif rut: raise serializers.ValidationError({'registration_rut':'El RUT solo corresponde al registro de cliente.'})
+        elif rut: raise serializers.ValidationError({'registration_rut':'El RUT solo se solicita para el registro o el agendamiento.'})
         code = data.pop("agreement_code", "").strip().lower()
         role = data.get("agreement_role", "")
         if code:
