@@ -751,6 +751,7 @@ def session_payload(request):
     return {'union': bool(union), 'mining': bool(membership), 'representative': bool(representative), 'authenticated':user.is_authenticated,'django_admin': django_admin,'username':user.get_username() if user.is_authenticated else None,
         'staff': bool(staff), 'display_name': (client.name if client and client.active else user.get_full_name() or user.get_username()) if user.is_authenticated else '',
         'client_active': bool(client and client.active), 'has_benefits': bool(agreement),
+        'academic_checkout_without_prescription': settings.ACADEMIC_CHECKOUT_WITHOUT_PRESCRIPTION,
         'client_id':client.pk if client and client.active else None,'permissions':sorted(user.get_all_permissions()) if user.is_authenticated else [],
         'role_label': role, 'organization_name': organization.name if organization else '',
         'context': current_context(request), 'csrf':get_token(request),

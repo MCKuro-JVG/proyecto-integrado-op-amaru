@@ -5,6 +5,7 @@ import hashlib
 import uuid
 import logging
 from PIL import Image,ImageChops
+from django.conf import settings
 from django.core.files.base import ContentFile
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -13,6 +14,9 @@ from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import SimpleDocTemplate,Paragraph,Spacer,Image as PDFImage
 from xml.sax.saxutils import escape
 from .models import *
+
+DIRECT_PURCHASE_SERVICE = 'Compra de catálogo'
+
 def audit(user,action,obj):
     Audit.objects.create(actor=user if user and user.is_authenticated else None,action=action[:200],model=obj._meta.model_name,record_id=obj.pk)
 def record_consent(client,user):
@@ -25,7 +29,14 @@ def convert_quote(quote_id,user,inventory_id=None,*,payment_approval=False):
     if Order.objects.filter(quote=q).exists(): return Order.objects.get(quote=q)
     if not q.approved: raise ValidationError('La cotización debe estar aprobada por el cliente.')
     needs_recipe = not q.lines.exists() or q.lines.filter(product__requires_prescription=True).exists()
-    if needs_recipe and (not q.prescription or not q.prescription.valid or q.prescription.client_id!=q.client_id):
+    # Solo la revisión del voucher de una compra académica directa admite una OT sin receta.
+    academic_direct_payment = (
+        needs_recipe and payment_approval and settings.ACADEMIC_CHECKOUT_WITHOUT_PRESCRIPTION
+        and Inquiry.objects.filter(purchase_quote=q, purchase_mode='compra', service=DIRECT_PURCHASE_SERVICE).exists()
+    )
+    if needs_recipe and not academic_direct_payment and (
+        not q.prescription or not q.prescription.valid or q.prescription.client_id != q.client_id
+    ):
         raise ValidationError('Adjunte una receta vigente del cliente antes de generar la OT.')
     payment = TransferPayment.objects.filter(quote=q).first()
     if payment and payment.state != 'approved' and not (payment_approval and payment.state in ('review', 'submitted')):

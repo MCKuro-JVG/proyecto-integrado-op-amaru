@@ -38,6 +38,8 @@ DATABASES['default']['OPTIONS'].update(
 )
 
 DEBUG = False
+# Este perfil exige una base independiente de demostración.
+ACADEMIC_CHECKOUT_WITHOUT_PRESCRIPTION = os.getenv("ACADEMIC_CHECKOUT_WITHOUT_PRESCRIPTION", "true").lower() == "true"
 ALLOWED_HOSTS = [host]
 PUBLIC_BASE_URL = ATTENTION_PUBLIC_BASE_URL = f"https://{host}"
 ATTENTION_URL_FILE = ""

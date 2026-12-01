@@ -1,4 +1,5 @@
-"""Solicitudes de compra sin cobro y su conversión a cotizaciones en revisión."""
+"""Precios y stock del carrito, transferencia de demostración y solicitudes de cotización."""
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Prefetch, Q, Sum
 from django.shortcuts import get_object_or_404
@@ -13,7 +14,7 @@ from rest_framework.decorators import throttle_classes
 from .catalog_requests import own_client
 from .membership import verified_agreement
 from .models import Client, Inquiry, Prescription, Product, ProductVariant, PurchaseLine, Quote, QuoteLine
-from .services import audit
+from .services import DIRECT_PURCHASE_SERVICE, audit
 
 
 class Conflict(APIException):
@@ -26,13 +27,8 @@ class Selection(serializers.Serializer):
     quantity = serializers.IntegerField(min_value=1, max_value=99)
 
 
-class CheckoutInput(serializers.Serializer):
+class CartInput(serializers.Serializer):
     items = Selection(many=True, allow_empty=False, max_length=20)
-    prescription = serializers.IntegerField(min_value=1, required=False)
-    mode = serializers.ChoiceField(choices=['compra', 'cotizacion'])
-    reason = serializers.CharField(max_length=2000, min_length=5)
-    contact_authorized = serializers.BooleanField()
-    idempotency_key = serializers.UUIDField()
 
     def validate_items(self, values):
         pairs = {(v['product'], v['variant']) for v in values}
@@ -41,9 +37,21 @@ class CheckoutInput(serializers.Serializer):
         return values
 
 
+class CheckoutInput(CartInput):
+    prescription = serializers.IntegerField(min_value=1, required=False)
+    mode = serializers.ChoiceField(choices=['compra', 'cotizacion'])
+    reason = serializers.CharField(max_length=2000, min_length=5)
+    contact_authorized = serializers.BooleanField()
+    idempotency_key = serializers.UUIDField()
+
+
 class PaymentCheckoutInput(CheckoutInput):
     confirmed = serializers.BooleanField()
     expected_amount = serializers.DecimalField(max_digits=12, decimal_places=0, min_value=1)
+
+
+def needs_recipe_review(product):
+    return product.requires_prescription and not settings.ACADEMIC_CHECKOUT_WITHOUT_PRESCRIPTION
 
 
 class CheckoutThrottle(UserRateThrottle):
@@ -55,7 +63,7 @@ class CheckoutThrottle(UserRateThrottle):
 @throttle_classes([CheckoutThrottle])
 @transaction.atomic
 def checkout_payment(request):
-    """Checkout académico de precios habilitados; conserva el circuito de revisión."""
+    """Reserva las existencias y crea la transferencia con el precio del catálogo."""
     from .commercial import create_payment, payment_summary
     from .unions import private
     client = own_client(request.user)
@@ -64,7 +72,7 @@ def checkout_payment(request):
     values = form.validated_data
     if not values['confirmed'] or not values['contact_authorized'] or values['mode'] != 'compra':
         raise ValidationError('Confirma la selección, el total y el contacto antes de continuar al pago académico.')
-    row, created = register(client, request.user, values)
+    row, created = register(client, request.user, values, payment=True)
     if row.purchase_quote_id:
         quote = Quote.objects.select_for_update().get(pk=row.purchase_quote_id)
         payment = getattr(quote, 'transfer_payment', None)
@@ -73,13 +81,6 @@ def checkout_payment(request):
         if payment.amount != values['expected_amount']:
             raise Conflict('La referencia corresponde a un pago con otro monto confirmado.')
     else:
-        lines = list(row.purchase_lines.select_related('product'))
-        if any(not line.product.direct_checkout or not line.unit_price for line in lines):
-            raise Conflict('Uno de los precios requiere confirmación de la óptica. Solicita revisión previa.')
-        if any(line.product.requires_prescription for line in lines):
-            raise Conflict('La óptica debe revisar tu receta antes de habilitar el pago. Solicita revisión previa.')
-        if any(not line.product.stock_variants.filter(label=line.variant, active=True).exists() for line in lines):
-            raise Conflict('La óptica debe confirmar las existencias de esta variante antes del pago.')
         quote = build_quote(row, request.user, approved=True)
         payment = create_payment(quote, request.user, expected_amount=values['expected_amount'])
         audit(request.user, 'Checkout académico confirmado desde el carrito', row)
@@ -103,7 +104,7 @@ def checkout(request):
 
 
 @transaction.atomic
-def register(client, user, values):
+def register(client, user, values, *, payment=False):
     agreement = verified_agreement(client, lock=True)
     client = Client.objects.select_for_update().get(pk=client.pk)
     if not client.active or client.user_id != user.pk:
@@ -123,8 +124,13 @@ def register(client, user, values):
         recipe = get_object_or_404(Prescription, pk=values['prescription'], client=client)
         if not recipe.valid or not recipe.file:
             raise ValidationError({'prescription': 'La receta debe estar vigente y tener archivo.'})
-    if any(p.requires_prescription for p in products.values()) and recipe is None:
+    with_recipe_review = any(needs_recipe_review(product) for product in products.values())
+    if with_recipe_review and recipe is None:
         raise ValidationError({'prescription': 'Una selección requiere receta vigente del cliente.'})
+    if payment and with_recipe_review:
+        raise Conflict('La receta necesita revisión óptica antes de comprar este producto.')
+    if payment and any(product.reference_price is None for product in products.values()):
+        raise Conflict('Hay productos sin precio registrado. Solicita una cotización.')
     lines = []
     for selection in selections:
         product = products[selection['product']]
@@ -132,7 +138,7 @@ def register(client, user, values):
             raise Conflict('Una variante cambió. Revisa el producto en el catálogo.')
         from .stock import reserved
         variant = product.stock_variants.filter(label=selection['variant'], active=True).first()
-        if product.stock_variants.exists():
+        if payment or product.stock_variants.exists():
             from .models import Inventory
             item = Inventory.objects.select_for_update().filter(variant=variant).first() if variant else None
             if not item or selection['quantity'] > item.quantity - reserved(item):
@@ -143,7 +149,8 @@ def register(client, user, values):
     row, created = Inquiry.objects.get_or_create(idempotency_key=values['idempotency_key'], defaults={
         'kind': 'compra', 'client': client, 'name': client.name, 'phone': client.phone, 'email': client.email,
         'purchase_mode': values['mode'], 'prescription': recipe, 'agreement': agreement,
-        'reason': values['reason'], 'service': 'Solicitud de catálogo', 'contact_authorized': True, 'actor': user,
+        'reason': values['reason'], 'service': DIRECT_PURCHASE_SERVICE if payment else 'Solicitud de catálogo',
+        'contact_authorized': True, 'actor': user,
     })
     if not created:
         confirm_retry(row, client, values)
@@ -151,7 +158,7 @@ def register(client, user, values):
     for line in lines:
         line.inquiry = row
     PurchaseLine.objects.bulk_create(lines)
-    audit(user, 'Carrito registrado para revisión', row)
+    audit(user, 'Carrito registrado para transferencia' if payment else 'Carrito registrado para cotización', row)
     return row, True
 
 
@@ -159,7 +166,7 @@ def register(client, user, values):
 def preview(request):
     from .benefits import calculate
     client = own_client(request.user)
-    form = CheckoutInput(data=request.data)
+    form = CartInput(data=request.data)
     form.is_valid(raise_exception=True)
     lines = []
     selections = form.validated_data['items']
@@ -172,6 +179,7 @@ def preview(request):
         Prefetch('stock_variants', queryset=variants, to_attr='checkout_variants'),
     ).in_bulk({item['product'] for item in selections})
     blockers, review = [], []
+    recipe_review = False
     for selected in selections:
         product = products.get(selected['product'])
         if product is None:
@@ -190,17 +198,20 @@ def preview(request):
         elif stock and selected['quantity'] > stock.quantity - variant.reserved_quantity:
             blockers.append(f'{label}: stock insuficiente para la cantidad seleccionada.')
         elif not stock:
-            review.append(f'{label}: la óptica debe confirmar las existencias.')
-        if not product.direct_checkout or not product.reference_price:
-            review.append(f'{label}: la óptica debe confirmar el precio.')
-        if product.requires_prescription:
-            review.append(f'{label}: adjunta una receta vigente para que la óptica la revise.')
+            review.append(f'{label}: sin existencias registradas para compra directa.')
+        if product.reference_price is None:
+            review.append(f'{label}: sin precio registrado.')
+        if needs_recipe_review(product):
+            recipe_review = True
+            review.append(f'{label}: requiere revisión óptica de la receta antes de la compra.')
         lines.append({'product': product, 'price': product.reference_price, 'quantity': selected['quantity']})
-    result = {'blockers': blockers, 'review': review, 'pending': any(line['price'] is None for line in lines)}
+    result = {'blockers': blockers, 'review': review, 'recipe_review': recipe_review,
+              'pending': any(line['price'] is None for line in lines)}
     if result['pending']:
-        return Response(result)
+        return Response({**result, 'can_pay': False})
     original, final, snapshot, options = calculate(client, lines, include_options=True)
-    return Response({**result, 'original': str(original), 'amount': str(final), 'benefit': snapshot, 'benefits': options})
+    return Response({**result, 'original': str(original), 'amount': str(final), 'discount': str(original - final),
+                     'can_pay': final > 0 and not (blockers or review), 'benefit': snapshot, 'benefits': options})
 
 
 def confirm_retry(row, client, values):
@@ -264,7 +275,7 @@ def build_quote(row, user, submitted=None, *, approved=False):
     quote = Quote.objects.create(client=row.client, prescription=row.prescription, actor=user,
         agreement=agreement, category='convenio' if agreement else 'particular', product_type=mode,
         amount=total, approved=approved, notes=f'Solicitud de catálogo #{row.pk}. '+(
-            'Selección y precio académico habilitado aceptados por el cliente.' if approved else 'Requiere revisión y aprobación.'))
+            'Precios de catálogo aceptados por el cliente desde el carrito.' if approved else 'Requiere revisión y aprobación.'))
     QuoteLine.objects.bulk_create([QuoteLine(quote=quote, product=line.product, product_name=line.product_name,
         variant=line.variant, quantity=line.quantity, unit_price=price) for line, price in zip(lines, prices)])
     row.purchase_quote = quote

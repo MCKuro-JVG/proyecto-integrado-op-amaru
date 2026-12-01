@@ -74,8 +74,6 @@ class ProductSerializer(serializers.ModelSerializer):
     def validate(self, data):
         if self.instance and data.get('sku', self.instance.sku) != self.instance.sku:
             raise serializers.ValidationError({'sku': 'El código del producto se conserva para mantener el historial.'})
-        if data.get('direct_checkout', getattr(self.instance, 'direct_checkout', False)) and not data.get('reference_price', getattr(self.instance, 'reference_price', None)):
-            raise serializers.ValidationError({'reference_price': 'Configura un precio positivo antes de habilitar el checkout.'})
         model = data.get('model', getattr(self.instance,'model',None))
         brand = data.get('brand', getattr(self.instance,'brand',None))
         if model and model.brand_id != getattr(brand,'pk',None):
