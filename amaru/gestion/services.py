@@ -138,6 +138,17 @@ def receive_inquiry(data, actor, *, submitted_code=None, organization_qr=None, s
     from rest_framework.exceptions import APIException
     class Conflict(APIException):
         status_code=409
+    booking = data['kind'] == 'agenda'
+    customer = None
+    if data['kind'] in ('agenda', 'contacto', 'lentes') and actor and actor.is_authenticated:
+        customer = Client.objects.filter(user=actor, active=True).select_related('agreement').first()
+    if booking:
+        from .agenda import AppointmentMode, AppointmentStatus, lock_agenda, next_seat
+        from .membership import verified_agreement
+
+        agenda = lock_agenda()
+        if customer:
+            data = {**data, 'registration_rut': customer.rut}
     registration = data['kind'] == 'registro' and data.get('agreement') is not None
     if registration and not organization_qr:
         agreement = Agreement.objects.select_for_update().get(pk=data['agreement'].pk)
@@ -146,24 +157,39 @@ def receive_inquiry(data, actor, *, submitted_code=None, organization_qr=None, s
                 or (not staff_registration and (not agreement.code_available or agreement.code != submitted_code))):
             raise Conflict('El convenio ya no está disponible para este registro.')
     previous=Inquiry.objects.filter(idempotency_key=data['idempotency_key']).first()
+    def checked_retry(row):
+        # Un reintento conserva su reserva y nunca devuelve la confirmación de otra cuenta.
+        owner_id = actor.pk if actor and actor.is_authenticated else None
+        if (((booking or row.kind == 'agenda') and row.actor_id != owner_id)
+                or any(getattr(row, key) != value for key, value in data.items())):
+            raise Conflict('La referencia de envío ya fue utilizada. Recarga el formulario.')
+        return row, False
+
     if previous:
-        for key,value in data.items():
-            if getattr(previous,key)!=value:
-                raise Conflict('La referencia de envío ya fue utilizada con otros datos. Recargue el formulario.')
-        return previous,False
-    if data['kind'] == 'agenda':
-        from .agenda import AgendaConflict, is_open, lock_agenda
-        if not is_open(lock_agenda(), data['day'], data['slot']):
-            raise AgendaConflict()
-    fields={key:data.get(key,'') for key in ('kind','name','phone','email','service','reason','registration_rut')}
-    fields.update(day=data.get('day'),slot=data.get('slot'),agreement=data.get('agreement'))
-    if Inquiry.objects.filter(**fields,created_at__gte=timezone.now()-timedelta(minutes=5)).exclude(status__in=['Cerrada','Cancelada']).exists():
-        raise Conflict('Ya se recibió una solicitud equivalente recientemente. Espere antes de repetirla.')
+        return checked_retry(previous)
+    if booking:
+        seat = next_seat(agenda, data['day'], data['slot'], data.get('registration_rut', ''), data['phone'])
+    else:
+        fields = {key: data.get(key, '') for key in ('kind', 'name', 'phone', 'email', 'service', 'reason', 'registration_rut')}
+        fields.update(day=data.get('day'), slot=data.get('slot'), agreement=data.get('agreement'))
+        recent = Inquiry.objects.filter(**fields, created_at__gte=timezone.now() - timedelta(minutes=5))
+        if recent.exclude(status__in=['Cerrada', 'Cancelada']).exists():
+            raise Conflict('Ya se recibió una solicitud equivalente recientemente. Espera antes de repetirla.')
     defaults = dict(data)
     if registration and data.get('privacy_version') and not staff_registration:
         defaults['privacy_accepted_at'] = timezone.now()
-    if data['kind'] in ('agenda', 'contacto', 'lentes') and actor and actor.is_authenticated:
-        defaults['client'] = Client.objects.filter(user=actor, active=True).first()
+    if customer:
+        defaults['client'] = customer
+    if booking:
+        agreement = verified_agreement(customer) if customer else None
+        # El QR indica el canal de entrada. La modalidad exige una afiliación previa.
+        if organization_qr and agreement != data['agreement']:
+            agreement = None
+        if agreement and not organization_qr:
+            defaults['agreement'] = agreement
+        defaults['appointment_mode'] = AppointmentMode.AGREEMENT if agreement else AppointmentMode.PRIVATE
+        defaults['status'] = AppointmentStatus.CONFIRMED
+        defaults['actor'] = actor if actor and actor.is_authenticated else None
     defaults['origin'] = ('administrative' if staff_registration else 'manual_code' if submitted_code and registration
         else 'qr_general' if data.get('source') == 'qr'
         else 'administrative' if actor and actor.is_authenticated and actor.has_perm('gestion.view_inquiry') else 'web')
@@ -185,9 +211,7 @@ def receive_inquiry(data, actor, *, submitted_code=None, organization_qr=None, s
                 raise Conflict('Ya existe una afiliación para esos datos. Solicita su revisión.')
     obj,created=Inquiry.objects.get_or_create(idempotency_key=data['idempotency_key'],defaults=defaults)
     if not created:
-        if any(getattr(obj,key)!=value for key,value in data.items()):
-            raise Conflict('La referencia de envío ya fue utilizada con otros datos. Recargue el formulario.')
-        return obj,False
+        return checked_retry(obj)
     if obj.kind == 'registro' and not registration:
         client,new=Client.objects.get_or_create(rut=obj.registration_rut,defaults={
             'name':obj.name,'phone':obj.phone,'email':obj.email,'category':'particular','consent':False,'active':False})
@@ -198,9 +222,10 @@ def receive_inquiry(data, actor, *, submitted_code=None, organization_qr=None, s
         if own:
             obj.client = own
             obj.save(update_fields=['client'])
-    if obj.kind=='agenda': AppointmentReservation.objects.create(inquiry=obj,day=obj.day,slot=obj.slot)
-    if obj.agreement_id:
+    if booking:
+        AppointmentReservation.objects.create(inquiry=obj, day=obj.day, slot=obj.slot, seat=seat)
+    if obj.agreement_id and (organization_qr or not booking):
         audit(actor, ('QR de organización: registro recibido' if obj.kind == 'registro' else 'QR de organización: consulta recibida')
               if organization_qr else 'Código de convenio: solicitud recibida', obj.agreement)
-    audit(actor,'Solicitud pública recibida: '+obj.source,obj)
+    audit(actor, 'Atención confirmada: ' + obj.source if booking else 'Solicitud pública recibida: ' + obj.source, obj)
     return obj,True

@@ -49,7 +49,7 @@ class APITests(TestCase):
         q=Quote.objects.create(client=self.clientrow,prescription=self.recipe,amount=25000,approved=True,product_type='particular',category='particular',characteristics={'frame':'Ficticio','crystal':'Ficticio','focus':'monofocal'})
         return convert_quote(q.pk,self.staff)
     def inquiry(self,**kwargs):
-        d={'kind':'agenda','name':'Visitante ficticio','phone':'+56900000000','email':'ficticio@example.invalid','service':'Orientación','reason':'Consulta de prueba','day':timezone.localdate().isoformat(),'slot':'09:00','contact_authorized':True,'idempotency_key':str(uuid.uuid4())};d.update(kwargs);return d
+        d={'kind':'agenda','name':'Visitante ficticio','phone':'+56900000000','email':'ficticio@example.invalid','service':'Orientación','reason':'Consulta de prueba','day':(timezone.localdate()+timezone.timedelta(days=1)).isoformat(),'slot':'09:00','contact_authorized':True,'idempotency_key':str(uuid.uuid4())};d.update(kwargs);return d
     def test_session_login_logout_and_csrf(self):
         secure=HTTPClient(enforce_csrf_checks=True)
         self.assertEqual(secure.post('/api/login/',{},content_type='application/json').status_code,403)
@@ -120,7 +120,7 @@ class APITests(TestCase):
         pk=Inquiry.objects.get().pk
         self.assertEqual(self.patch(f'inquiries/{pk}/',{'status':'Cancelada'}).status_code,200)
         self.assertEqual(self.post('inquiries/',self.inquiry()).status_code,201)
-        self.assertEqual(self.patch(f'inquiries/{pk}/',{'status':'Nueva'}).status_code,400)
+        self.assertEqual(self.patch(f'inquiries/{pk}/',{'status':'Nueva'}).status_code,409)
     def test_bad_public_inquiry(self):
         self.assertEqual(self.post('inquiries/',self.inquiry(contact_authorized=False)).status_code,400)
         self.assertEqual(self.post('inquiries/',self.inquiry(day='2001-01-01')).status_code,400)

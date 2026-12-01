@@ -375,6 +375,20 @@ class Inquiries(viewsets.GenericViewSet):
     def get_queryset(self):
         qs=self.queryset.select_related('client','agreement').order_by('-created_at')
         state=self.request.query_params.get('status','')
+        scope = self.request.query_params.get('scope')
+        if scope == 'agenda':
+            qs = qs.filter(kind='agenda')
+            history = self.request.query_params.get('period') == 'all'
+            if not history and not self.request.query_params.get('day') and not self.request.query_params.get('reference'):
+                qs = qs.filter(day__gte=timezone.localdate())
+            qs = qs.order_by('-day', '-slot', '-pk') if history else qs.order_by('day', 'slot', 'pk')
+            client = self.request.query_params.get('client')
+            if client:
+                if not re.fullmatch(r'[0-9]{1,18}', client):
+                    raise ValidationError('Ficha de cliente inválida.')
+                qs = qs.filter(client_id=client)
+        elif scope == 'requests':
+            qs = qs.exclude(kind='agenda')
         verification=self.request.query_params.get('verification','')
         if verification=='all': qs=qs.exclude(verification_state='')
         elif verification: qs=qs.filter(verification_state=verification)
@@ -396,7 +410,7 @@ class Inquiries(viewsets.GenericViewSet):
             from datetime import date
             try: parsed=date.fromisoformat(day)
             except ValueError: raise ValidationError('Fecha de filtro inválida.')
-            qs=qs.filter(created_at__date=parsed)
+            qs = qs.filter(day=parsed) if scope == 'agenda' else qs.filter(created_at__date=parsed)
         return qs
     def list(self,request):
         rows=self.paginate_queryset(self.get_queryset())
@@ -407,20 +421,23 @@ class Inquiries(viewsets.GenericViewSet):
     def create(self,request):
         return create_inquiry(request)
     def partial_update(self,request,pk=None):
-        from .agenda import AgendaConflict, is_open, lock_agenda
+        from .agenda import change_appointment, lock_agenda
+
+        selected = self.get_object()
         with transaction.atomic():
-            agenda = lock_agenda()
-            obj=Inquiry.objects.select_for_update().get(pk=self.get_object().pk)
-            value=request.data.get('status')
-            if not isinstance(value,str) or value not in dict(Inquiry.STATES): raise ValidationError('Estado inválido.')
-            if value in ('Cerrada','Cancelada'): AppointmentReservation.objects.filter(inquiry=obj).delete()
-            elif obj.kind=='agenda':
-                if not AppointmentReservation.objects.filter(inquiry=obj).exists() and not is_open(agenda, obj.day, obj.slot):
-                    raise AgendaConflict()
-                try:
-                    with transaction.atomic(): AppointmentReservation.objects.get_or_create(inquiry=obj,defaults={'day':obj.day,'slot':obj.slot})
-                except IntegrityError: raise ValidationError('No se puede reabrir: horario ocupado.')
-            obj.status=value;obj.actor=request.user;obj.save();audit(request.user,'Solicitud: '+value,obj)
+            if selected.kind == 'agenda':
+                agenda = lock_agenda()
+                obj = Inquiry.objects.select_for_update().get(pk=selected.pk)
+                change_appointment(agenda, obj, request.data, request.user)
+            else:
+                obj = Inquiry.objects.select_for_update().get(pk=selected.pk)
+                value = request.data.get('status')
+                if not isinstance(value, str) or value not in dict(Inquiry.STATES):
+                    raise ValidationError('Estado inválido.')
+                obj.status = value
+                obj.actor = request.user
+                obj.save(update_fields=['status', 'actor', 'updated_at'])
+                audit(request.user, 'Solicitud: ' + value, obj)
         return Response(self.get_serializer(obj).data)
 
 
@@ -444,10 +461,16 @@ def create_inquiry(request):
                                        submitted_code=str(request.data.get('agreement_code', '')).strip().lower())
     except IntegrityError:
         return Response({'detail': 'Ese horario ya tiene una solicitud. Selecciona otro.'}, status=409)
-    detail = ('La afiliación queda pendiente de validar.' if obj.kind == 'registro' and obj.agreement_id
-              else 'El horario queda sujeto a aprobación del personal.' if obj.kind == 'agenda' else 'El equipo revisará tu solicitud.')
-    return Response({'reference': str(obj.token), 'public_reference': obj.public_reference,
-                     'created': created, 'detail': detail}, status=201 if created else 200)
+    from .agenda import AppointmentStatus, appointment_confirmation
+
+    result = {'reference': str(obj.token), 'public_reference': obj.public_reference, 'created': created,
+              'detail': 'La afiliación queda pendiente de validar.' if obj.kind == 'registro' and obj.agreement_id
+                        else 'Solicitud registrada con éxito.'}
+    if obj.kind == 'agenda':
+        result['appointment'] = appointment_confirmation(obj)
+        result['detail'] = ('¡Tu atención ha sido agendada correctamente!' if obj.status == AppointmentStatus.CONFIRMED
+                            else 'Esta atención ya está registrada. Revisa su estado.')
+    return Response(result, status=201 if created else 200, headers={'Cache-Control': 'no-store'})
 
 
 class Receipts(viewsets.ReadOnlyModelViewSet):

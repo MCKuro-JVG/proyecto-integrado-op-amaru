@@ -125,7 +125,10 @@ admin.site.unregister(User);admin.site.register(User,LoggedUserAdmin)
 admin.site.unregister(Group);admin.site.register(Group,LoggedGroupAdmin)
 admin.site.register(Client,ClientAdmin)
 admin.site.register(Inventory,ReadOnlyAdmin)
-admin.site.register(SiteConfiguration,LoggedAdmin)
+@admin.register(SiteConfiguration)
+class SiteConfigurationAdmin(LoggedAdmin):
+    # Los cambios de agenda usan su API para competir de forma segura con las reservas.
+    readonly_fields = ('agenda_hours', 'agenda_capacity')
 for m in [Brand,ProductModel,StockCategory,Supplier,AgreementBenefit,TransferConfiguration]:
     admin.site.register(m,LoggedAdmin)
 for m in [ProductVariant,StockMovement,StockReservation,TransferPayment,PaymentVoucher,PaymentReview]:
@@ -140,7 +143,16 @@ class AgreementAdmin(LoggedAdmin):
 for m in [Prescription,Request,Quote,Order,Warranty,Receipt,Consent]:admin.site.register(m,ReadOnlyAdmin)
 admin.site.register(Audit,AuditAdmin)
 admin.site.register(Product,LoggedAdmin)
-for m in [QuoteLine,Inquiry,AppointmentReservation,DeliveryAttempt]:admin.site.register(m,ReadOnlyAdmin)
+@admin.register(Inquiry)
+class InquiryAdmin(ReadOnlyAdmin):
+    list_display = ('public_reference', 'name', 'kind', 'day', 'slot', 'status')
+    list_filter = ('kind', 'status', 'day')
+    search_fields = ('name', 'registration_rut', 'client__rut', 'phone')
+    list_select_related = ('client',)
+
+
+for m in [QuoteLine, AppointmentReservation, DeliveryAttempt]:
+    admin.site.register(m, ReadOnlyAdmin)
 
 
 class RepresentativeForm(forms.ModelForm):

@@ -1,6 +1,7 @@
 import uuid, calendar
 from pathlib import Path
 from django.db import models
+from django.core.validators import MinValueValidator, MaxValueValidator
 from django.conf import settings
 from django.utils import timezone
 from .validators import validate_rut,validate_document,normalize_rut
@@ -300,6 +301,8 @@ def validate_agenda_hours(value):
 class SiteConfiguration(models.Model):
     warranty_terms=models.TextField('condiciones de garantía',default='DEMO ACADÉMICO: Las condiciones comerciales, plazos y exclusiones de garantía deben ser confirmados por Ópticas Amaru. Este comprobante registra la recepción del producto. Las solicitudes de garantía se ingresan para evaluación del taller. No se establece una cobertura comercial definitiva en este prototipo.')
     agenda_hours = models.JSONField('horarios de atención', default=default_agenda_hours, validators=[validate_agenda_hours])
+    agenda_capacity = models.PositiveSmallIntegerField('cupos por horario', default=1, db_default=1,
+        validators=[MinValueValidator(1), MaxValueValidator(20)])
 
     class Meta:
         verbose_name = 'configuración del sitio'
@@ -392,6 +395,19 @@ class QuoteLine(models.Model):
 class Inquiry(models.Model):
     TYPES=[('agenda','Solicitud de atención'),('contacto','Contacto'),('presencial','Atención presencial'),('lentes','Orientación de lentes'),('registro','Registro de cliente'),('compra','Solicitud de compra')]
     STATES=[(s,s) for s in ['Nueva','En revisión','Contactada','Cerrada','Cancelada']]
+
+    class AppointmentStatus(models.TextChoices):
+        CONFIRMED = 'Confirmada', 'Confirmada'
+        RESCHEDULED = 'Reagendada', 'Reagendada'
+        IN_PROGRESS = 'En atención', 'En atención'
+        COMPLETED = 'Finalizada', 'Finalizada'
+        CANCELLED = 'Cancelada', 'Cancelada'
+        MISSED = 'No asistió', 'No asistió'
+
+    class AppointmentMode(models.TextChoices):
+        PRIVATE = 'particular', 'Particular'
+        AGREEMENT = 'convenio', 'Por convenio'
+
     token=models.UUIDField('referencia de acceso', default=uuid.uuid4,unique=True,editable=False)
     idempotency_key=models.UUIDField('referencia de envío', unique=True)
     source=models.CharField('canal de origen', max_length=10,choices=[('web','Sitio web'),('qr','Código QR')],default='web')
@@ -423,7 +439,9 @@ class Inquiry(models.Model):
     contact_authorized=models.BooleanField('contacto autorizado', default=False)
     day=models.DateField('fecha', null=True,blank=True)
     slot=models.TimeField('hora', null=True,blank=True)
-    status=models.CharField('estado', max_length=20,choices=STATES,default='Nueva')
+    appointment_mode = models.CharField('modalidad de la reserva', max_length=10,
+        choices=AppointmentMode.choices, blank=True, db_default='')
+    status=models.CharField('estado', max_length=20,choices=list(dict([*STATES, *AppointmentStatus.choices]).items()),default='Nueva')
     actor=models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name='usuario responsable',on_delete=models.SET_NULL,null=True,blank=True)
     created_at=models.DateTimeField('fecha de creación', auto_now_add=True)
     updated_at=models.DateTimeField('última actualización', auto_now=True)
@@ -458,14 +476,15 @@ class PurchaseLine(models.Model):
 
 
 class AppointmentReservation(models.Model):
-    """Una plaza de demostración por horario; UNIQUE funciona también en MariaDB."""
+    """Un cupo ocupado por una atención, identificado dentro de su horario."""
     inquiry=models.OneToOneField(Inquiry, verbose_name='solicitud recibida',on_delete=models.PROTECT)
     day=models.DateField('fecha')
     slot=models.TimeField('hora')
+    seat = models.PositiveSmallIntegerField('cupo', default=1, db_default=1)
     class Meta:
         verbose_name = 'reserva de hora'
         verbose_name_plural = 'reservas de horas'
-        constraints=[models.UniqueConstraint(fields=['day','slot'],name='appointment_slot_unique')]
+        constraints=[models.UniqueConstraint(fields=['day', 'slot', 'seat'], name='appointment_seat_unique')]
 
 
 class DeliveryAttempt(models.Model):

@@ -98,3 +98,27 @@
 .union-nav { flex-wrap: wrap; gap: 8px; margin-block: 12px; }
 .union-nav [aria-current="page"] { background: var(--amaru-salmon); color: #26120f; }
 .pickup-code { font: 700 clamp(.95rem, 3.5vw, 1.4rem) monospace; letter-spacing: .08em; overflow-wrap: anywhere; }
+
+/* Los datos de la reserva se adaptan al formulario público y al diálogo del personal. */
+[data-form="inquiry"] .field[hidden],
+[data-form="orgqr-public"] .field[hidden] { display: none; }
+.appointment-confirmation {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 12px 20px;
+  margin: 0;
+}
+.appointment-confirmation > div {
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #fff1ef;
+}
+.appointment-confirmation dt { color: #713e3b; font-size: .86rem; }
+.appointment-confirmation dd { margin: 3px 0 0; font-weight: 600; overflow-wrap: anywhere; }
+
+.appointment-confirmation-actions { margin-top: 12px; flex-wrap: wrap; }
+@media (min-width: 701px) {
+  .agenda-reservations :is(th, td) { padding-inline: 12px; }
+  .agenda-reservations :is(td:first-child, td:nth-child(3), td:nth-child(4), .badge, .button) { white-space: nowrap; }
+}

@@ -61,7 +61,7 @@ class AttentionTests(TestCase):
     def test_equivalent_submission_new_key_is_rejected(self):
         self.assertEqual(self.send(self.data()).status_code,201);self.assertEqual(self.send(self.data()).status_code,409);self.assertEqual(Inquiry.objects.count(),1)
     def test_slot_conflict_rolls_back_inquiry(self):
-        data=self.data(kind='agenda',day=str(timezone.localdate()),slot='09:00')
+        data=self.data(kind='agenda',day=str(timezone.localdate()+timezone.timedelta(days=1)),slot='09:00')
         self.assertEqual(self.send(data).status_code,201)
         self.assertEqual(self.send(self.data(kind='agenda',day=data['day'],slot='09:00',reason='Otro motivo ficticio')).status_code,409)
         self.assertEqual(Inquiry.objects.count(),1);self.assertEqual(AppointmentReservation.objects.count(),1)

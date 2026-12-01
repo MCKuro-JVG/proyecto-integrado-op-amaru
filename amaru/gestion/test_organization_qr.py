@@ -288,7 +288,11 @@ class OrganizationQRTests(TestCase):
     def test_query_can_request_available_calendar_slot_and_reject_occupied_slot(self):
         available = self.client.get('/api/agenda/').json()['days'][0]
         data = self.query(kind='agenda', day=available['day'], slot=available['slots'][0])
-        self.assertEqual(self.post(data=data, purpose='inquiry').status_code, 201)
+        response = self.post(data=data, purpose='inquiry')
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()['appointment']['status'], 'Confirmada')
+        row = Inquiry.objects.get()
+        self.assertEqual((row.appointment_mode, row.agreement, row.verification_state), ('particular', self.agreement, ''))
         self.assertEqual(AppointmentReservation.objects.count(), 1)
         data.update(idempotency_key=str(uuid4()), reason='Otra consulta ficticia')
         self.assertEqual(self.post(data=data, purpose='inquiry').status_code, 409)

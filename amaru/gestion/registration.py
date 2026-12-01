@@ -270,7 +270,10 @@ def my_account(request):
     inquiries = client.inquiries.filter(actor=request.user).order_by('-created_at', '-pk')[:50]
     result = Response({
         'inquiries': [
-            {'reference': row.token, 'kind': row.get_kind_display(), 'status': row.status, 'created_at': row.created_at,
+            {'reference': row.public_reference if row.kind == 'agenda' else row.token,
+             'kind': row.get_kind_display(), 'status': row.status, 'created_at': row.created_at,
+             'appointment_day': row.day if row.kind == 'agenda' else None,
+             'appointment_slot': row.slot if row.kind == 'agenda' else None,
              'checkout_url': f'/app/carrito.html?solicitud={row.pk}' if row.kind == 'compra' else None}
             for row in inquiries
         ],
