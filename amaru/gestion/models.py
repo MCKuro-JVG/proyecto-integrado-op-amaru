@@ -99,7 +99,12 @@ class AccessThrottle(models.Model):
 
 
 class ClientRegistration(models.Model):
-    """Solicitud privada; una coincidencia de RUT no prueba la identidad."""
+    """Consentimiento y trazabilidad del alta particular o de una regularización anterior."""
+
+    class ActivationMethod(models.TextChoices):
+        SELF_SERVICE = 'self_service', 'Registro particular'
+        LEGACY_VERIFIED = 'legacy_verified', 'Regularización verificada'
+
     user = models.OneToOneField(settings.AUTH_USER_MODEL, verbose_name='cuenta de usuario', on_delete=models.PROTECT, related_name='client_registration')
     rut = models.CharField('RUT', max_length=12, unique=True)
     email = models.EmailField('correo', max_length=150, unique=True)
@@ -108,14 +113,16 @@ class ClientRegistration(models.Model):
     privacy_version = models.CharField('versión de privacidad aceptada', max_length=24)
     promotions = models.BooleanField('autorización opcional de promociones', default=False)
     created_at = models.DateTimeField('solicitada y aceptada el', auto_now_add=True)
-    approved_at = models.DateTimeField('verificada y activada el', null=True, blank=True)
+    approved_at = models.DateTimeField('activada el', null=True, blank=True)
+    activation_method = models.CharField('método de activación', choices=ActivationMethod.choices,
+                                         max_length=20, blank=True, default='')
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, null=True, blank=True,
                                     related_name='approved_client_registrations', verbose_name='verificada por')
     verification_note = models.CharField('referencia interna de verificación', max_length=240, blank=True)
 
     class Meta:
-        verbose_name = 'solicitud de activación de cuenta'
-        verbose_name_plural = 'solicitudes de activación de cuentas'
+        verbose_name = 'registro de cuenta particular'
+        verbose_name_plural = 'registros de cuentas particulares'
         ordering = ['-created_at', '-pk']
 
     def __str__(self):

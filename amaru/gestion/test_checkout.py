@@ -238,7 +238,7 @@ class CartCheckoutTests(TestCase):
         self.assertEqual(self.client.get('/admin/').status_code, 302)
         self.client.force_login(self.admin)
         self.assertContains(self.client.get('/admin/'), 'Administración de Ópticas Amaru')
-        self.assertContains(self.client.get('/admin/'), 'Activación de cuentas de clientes')
+        self.assertContains(self.client.get('/admin/'), 'Regularización de cuentas anteriores')
 
     def test_throttle_prevents_unlimited_checkout_attempts(self):
         self.enable()
