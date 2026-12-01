@@ -50,7 +50,7 @@ class PendingAccountFilter(admin.SimpleListFilter):
     parameter_name = 'activacion'
 
     def lookups(self, request, model_admin):
-        return [('pendiente', 'Pendiente de verificación'), ('activa', 'Activada')]
+        return [('pendiente', 'Pendiente de regularización'), ('activa', 'Activada')]
 
     def queryset(self, request, queryset):
         if self.value() in ('pendiente', 'activa'):
@@ -183,8 +183,8 @@ class VerifyClientRegistrationForm(forms.Form):
 
 @admin.register(ClientRegistration)
 class ClientRegistrationAdmin(ReadOnlyAdmin):
-    list_display = ['id', 'name', 'created_at', 'approved_at', 'review_link']
-    list_filter = ['approved_at']
+    list_display = ['id', 'name', 'created_at', 'approved_at', 'activation_method', 'review_link']
+    list_filter = ['approved_at', 'activation_method']
     search_fields = ['name', 'rut', 'email']
     readonly_fields = [field.name for field in ClientRegistration._meta.fields]
 
@@ -192,7 +192,7 @@ class ClientRegistrationAdmin(ReadOnlyAdmin):
     def review_link(self, obj):
         if obj.approved_at:
             return 'Activada'
-        return format_html('<a href="{}">Revisar activación</a>',
+        return format_html('<a href="{}">Revisar cuenta anterior</a>',
                            reverse('admin:clientregistration_verify', args=[obj.pk]))
 
     def get_list_display(self, request):
@@ -221,7 +221,7 @@ class ClientRegistrationAdmin(ReadOnlyAdmin):
                 self.message_user(request, 'Cuenta de cliente activada.', messages.SUCCESS)
                 return redirect('admin:gestion_clientregistration_changelist')
         return render(request, 'admin/gestion/clientregistration/verify.html', {
-            **self.admin_site.each_context(request), 'title': 'Verificar solicitud de cuenta',
+            **self.admin_site.each_context(request), 'title': 'Regularizar cuenta anterior',
             'registration': registration, 'client': Client.objects.filter(rut=registration.rut).first(),
             'form': form,
         })

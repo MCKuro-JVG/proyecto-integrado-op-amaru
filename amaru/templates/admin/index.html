@@ -5,7 +5,7 @@
   <h2 id="review-title">Revisiones pendientes</h2>
   <ul>
     {% if perms.gestion.change_clientregistration %}
-    <li><a href="{% url 'admin:gestion_clientregistration_changelist' %}?approved_at__isnull=True">Activación de cuentas de clientes</a></li>
+    <li><a href="{% url 'admin:gestion_clientregistration_changelist' %}?approved_at__isnull=True">Regularización de cuentas anteriores</a></li>
     {% endif %}
     {% if perms.gestion.change_union %}
     <li><a href="/app/sindicatos.html?vista=validaciones">Validación de afiliaciones sindicales</a></li>

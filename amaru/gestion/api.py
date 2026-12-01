@@ -755,7 +755,7 @@ def sign_in(request):
     retry_after = getattr(request, 'amaru_retry_after', None)
     if retry_after:
         return Response({'detail': LOGIN_RETRY_MESSAGE}, status=429, headers={'Retry-After': str(retry_after)})
-    if not user: return Response({'detail':'El usuario o la contraseña no son correctos. Si acabas de registrarte, espera la activación.'},status=400)
+    if not user: return Response({'detail':'El usuario o la contraseña no son correctos.'},status=400)
     login(request,user)
     return Response({'detail':'Sesión iniciada.', **session_payload(request)}, headers={'Cache-Control': 'no-store'})
 

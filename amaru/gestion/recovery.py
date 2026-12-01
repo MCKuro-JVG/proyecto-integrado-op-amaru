@@ -23,7 +23,9 @@ class CustomerRecoveryForm(PasswordResetForm):
         for user in super().get_users(email):
             if (safe_personal_user(user)
                     and Client.objects.filter(user=user, active=True).exists()
-                    and ClientRegistration.objects.filter(user=user, approved_at__isnull=False, email__iexact=email).exists()):
+                    # El alta inmediata valida el formato, pero no acredita el control del buzón.
+                    and ClientRegistration.objects.filter(user=user, approved_at__isnull=False, email__iexact=email)
+                    .exclude(activation_method=ClientRegistration.ActivationMethod.SELF_SERVICE).exists()):
                 yield user
 
 
@@ -60,6 +62,7 @@ class CustomerResetView(PasswordResetConfirmView):
         user = self.user.__class__.objects.select_for_update().get(pk=self.user.pk)
         token = self.request.session.get(INTERNAL_RESET_SESSION_TOKEN, '')
         if (not safe_personal_user(user) or not Client.objects.filter(user=user, active=True).exists()
+                or ClientRegistration.objects.filter(user=user, approved_at__isnull=True).exists()
                 or not self.token_generator.check_token(user, token)):
             self.validlink = False
             return self.render_to_response(self.get_context_data())

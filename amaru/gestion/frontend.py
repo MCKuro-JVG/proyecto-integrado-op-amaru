@@ -36,7 +36,7 @@ def interface(request,page='index.html'):
     html=html.replace('</head>','<script src="/static/organization_qr.js?v=d096540c4a8f" defer></script></head>')
     html=html.replace('</head>','<script src="/static/commercial.js?v=ebbc6991570c" defer></script></head>')
     html=html.replace('</head>','<script src="/static/password_visibility.js" defer></script></head>')
-    html=html.replace('</head>','<link rel="stylesheet" href="/static/attention.css?v=515c69e71a50">'+'<script src="/static/server.js?v=77506435bbf0" defer></script></head>')
+    html=html.replace('</head>','<link rel="stylesheet" href="/static/attention.css?v=515c69e71a50">'+'<script src="/static/server.js?v=7400d98faa05" defer></script></head>')
     html=re.sub(r'(href|src)="((?:css|img|js)/)',r'\1="/static/interfaz/\2',html)
     html=re.sub(r'<div class="demo-banner">.*?</div>','<div class="demo-banner">APLICACIÓN ACADÉMICA · Datos en el servidor · Sin envíos de correo o mensajes · Use datos ficticios</div>',html)
     html=re.sub(r'bootstrap\.js\?v=[a-z0-9]+', 'bootstrap.js?v=async1', html)
