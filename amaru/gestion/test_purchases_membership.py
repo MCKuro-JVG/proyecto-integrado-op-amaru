@@ -6,7 +6,7 @@ from django.core.cache import cache
 from django.test import Client as Browser, TestCase
 from django.utils import timezone
 
-from .models import Agreement, AgreementRepresentative, Client, Inquiry, Prescription, Product, PurchaseLine, Quote
+from .models import Agreement, AgreementRepresentative, Client, Inquiry, Inventory, Prescription, Product, ProductVariant, PurchaseLine, Quote
 
 
 class PurchaseMembershipTests(TestCase):
@@ -15,6 +15,9 @@ class PurchaseMembershipTests(TestCase):
         self.customer = User.objects.create_user('customer_cart')
         self.person = Client.objects.create(user=self.customer, rut='12345678-5', name='Cliente ficticio', phone='+56900000000', category='particular')
         self.product = Product.objects.create(sku='TEST-01', name='Cristales ficticios', category='cristal', variants=['Claro', 'Gris'], reference_price=12300, requires_prescription=True)
+        for label in ('Claro', 'Gris'):
+            variant = ProductVariant.objects.create(product=self.product, label=label, sku=f'TEST-01-{label}')
+            Inventory.objects.create(variant=variant, name=label, category='cristal', quantity=10)
         self.recipe = Prescription.objects.create(client=self.person, issued_on=timezone.localdate(), file='recetas/ficticia.pdf')
         self.agreement = Agreement.objects.create(name='Convenio ficticio')
         self.staff = User.objects.create_user('catalog_staff')
