@@ -11,6 +11,8 @@ from django.conf import settings
 from django.core.cache import cache
 from django.views.decorators.http import require_POST
 import qrcode
+from rest_framework.exceptions import ValidationError as APIValidationError
+from .stock import with_availability
 from .models import *
 from .forms import *
 from .services import audit,record_consent,convert_quote,accept_receipt
@@ -54,7 +56,8 @@ def listing(request,module):
         elif model==Inventory: qs=qs.filter(Q(name__icontains=q)|Q(category__icontains=q))
         elif model in (Prescription,Quote,Order,Request): qs=qs.filter(Q(client__rut__icontains=normalized)|Q(client__name__icontains=q)) if not normalized.startswith(('OT-','COT-','SOL-')) else qs.filter(pk=int(normalized.split('-')[1])) if normalized.split('-')[1].isdigit() else qs.none()
         elif model in (Warranty,Receipt): qs=qs.filter(Q(order__client__rut__icontains=normalized)|Q(order__client__name__icontains=q))
-    if model==Inventory and request.GET.get('available'): qs=qs.filter(quantity__gt=0)
+    if model == Inventory and request.GET.get('available'):
+        qs = with_availability(qs).filter(available_units__gt=0)
     return render(request,'list.html',{'module':module,'title':title,'items':qs[:200],'can_create':form and module!='solicitudes' and request.user.has_perm(f'gestion.add_{model._meta.model_name}')})
 @login_required
 def create(request,module):
@@ -99,7 +102,8 @@ def detail(request,module,pk):
     context={'obj':obj,'module':module,'title':title,'history':Audit.objects.filter(model=model._meta.model_name,record_id=pk)}
     if model==Client:
         context.update(recipes=obj.prescriptions.all(),quotes=Quote.objects.filter(client=obj),orders=Order.objects.filter(client=obj),warranties=Warranty.objects.filter(order__client=obj),receipts=Receipt.objects.filter(order__client=obj),requests=Request.objects.filter(client=obj))
-    if model==Quote:context['inventory']=Inventory.objects.filter(quantity__gt=0)
+    if model == Quote:
+        context['inventory'] = with_availability(Inventory.objects.all()).filter(available_units__gt=0)
     if model==Order:context['receipt']=Receipt.objects.filter(order=obj).first()
     if model==Request:context['quote']=Quote.objects.filter(request=obj).first()
     return render(request,'detail.html',context)
@@ -126,7 +130,10 @@ def convert(request,pk):
     try:
         o=convert_quote(pk,request.user,request.POST.get('inventory') or None)
         messages.success(request,'Orden de Trabajo creada.');return redirect('detail',module='ordenes',pk=o.pk)
-    except (ValidationError,Inventory.DoesNotExist) as e:messages.error(request,' '.join(e.messages) if isinstance(e,ValidationError) else 'Seleccione un insumo válido.')
+    except (ValidationError, APIValidationError) as exc:
+        messages.error(request, ' '.join(exc.messages if isinstance(exc, ValidationError) else exc.detail))
+    except Inventory.DoesNotExist:
+        messages.error(request, 'Seleccione un insumo válido.')
     return redirect('detail',module='cotizaciones',pk=pk)
 @allowed('gestion.add_quote')
 def request_quote(request,pk):
@@ -219,7 +226,8 @@ def receipt(request,pk):
         try:
             rec=accept_receipt(pk,request.user,request.POST.get('accepted')=='on',request.POST.get('signature',''))
             return redirect('detail',module='recepciones',pk=rec.pk)
-        except ValidationError as e:messages.error(request,' '.join(e.messages))
+        except (ValidationError, APIValidationError) as exc:
+            messages.error(request, ' '.join(exc.messages if isinstance(exc, ValidationError) else exc.detail))
     return render(request,'receipt.html',{'obj':order,'terms':terms})
 @login_required
 def file_view(request,kind,pk):

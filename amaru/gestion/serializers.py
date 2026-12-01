@@ -57,13 +57,16 @@ class ProductSerializer(serializers.ModelSerializer):
         variants = getattr(product, 'catalog_variants', None)
         if variants is None:
             return data
-        available = [variant.label for variant in variants
-                     if variant.active and hasattr(variant, 'stock') and variant.stock.quantity > variant.held]
-        data['available_variants'] = available if variants else None
-        data['variant_options'] = [{'label': variant.label, 'color': variant.color, 'size': variant.size,
-            'image_url': f'/api/products/{product.pk}/variant-image/{variant.pk}/' if variant.image else None}
-            for variant in variants if variant.active and variant.label in available]
-        data['availability'] = ('available' if available else 'out') if variants else 'review'
+        from .stock import catalog_availability
+        options = catalog_availability(product)
+        data['available_variants'] = [label for label, (_, quantity) in options.items() if quantity > 0]
+        data['variant_options'] = [{
+            'label': label, 'available_quantity': quantity, 'color': variant.color if variant else '',
+            'size': variant.size if variant else '',
+            'image_url': f'/api/products/{product.pk}/variant-image/{variant.pk}/'
+                         if variant and variant.active and variant.image else None,
+        } for label, (variant, quantity) in options.items()]
+        data['availability'] = 'available' if data['available_variants'] else 'out'
         if product.reference_price is not None:
             from .benefits import calculate
             _, amount, benefit = calculate(None, [{'product': product, 'price': product.reference_price,

@@ -22,7 +22,16 @@ def interface(request,page='index.html'):
     if not re.fullmatch(r'[a-z_]+\.html',page) or not path.is_file(): raise Http404
     if page in {'registro.html','privacidad.html'} and getattr(settings,'ATTENTION_PUBLIC_ONLY',False): raise Http404
     shared = SHARED_PAGES.get(page)
-    if shared and (not shared[0] or not request.user.has_perm(shared[0])):
+    # La gestión usa el marco del personal existente únicamente con el permiso del catálogo.
+    manage_catalog = (page == 'catalogo.html' and request.GET.get('gestion') == '1'
+                      and not getattr(settings, 'ATTENTION_PUBLIC_ONLY', False)
+                      and request.user.has_perm('gestion.view_product'))
+    if manage_catalog:
+        html = (root / 'dashboard.html').read_text(encoding='utf-8')
+        html = html.replace('data-page="dashboard"', 'data-page="catalogo"')
+        html = html.replace('<span>/ Resumen</span>', '<span>/ Administración de catálogo</span>')
+        html = re.sub(r'<title>[^<]+</title>', '<title>Administración de catálogo · Ópticas Amaru</title>', html)
+    elif shared and (not shared[0] or not request.user.has_perm(shared[0])):
         _, title = shared
         html = (root / 'consulta.html').read_text(encoding='utf-8')
         html = html.replace('data-page="consulta"', f'data-page="{path.stem}"')

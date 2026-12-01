@@ -21,6 +21,7 @@ urlpatterns=[path('session-context/', session_context.probe), path('staff-summar
     path('organization-qrs/<int:pk>/registrations/<int:registration_id>/',organization_qr.affiliation_state),
     path('organization-qrs/<int:pk>/<str:purpose>/image/',organization_qr.image),
     path('organization-qr/<str:purpose>/<uuid:token>/',organization_qr.public),
+    path('cart-stock/', purchases.cart_stock),
     path('checkout-payment/',purchases.checkout_payment),path('orders/<int:pk>/cancel/',commercial.cancel_order),path('my-benefits/',commercial.my_benefits),path('transfer-configuration/',commercial.bank_configuration),
     path('payments/',commercial.payments),path('quotes/<int:pk>/confirm-payment/',commercial.confirm_payment),
     path('payments/<int:pk>/',commercial.payment_detail),path('payments/<int:pk>/voucher/',commercial.submit_voucher),path('payments/<int:pk>/review/',commercial.review_payment),
