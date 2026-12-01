@@ -23,7 +23,7 @@ window.AmaruCommercial=function(ctx){
  const actionBar=body=>'<div class="actions commercial-actions">'+body+'</div>';
  const controls=(brands,categories,suppliers)=>form('commerce-stock-search',hidden('vista',chosen('vista')||'productos')+
   input('q','Buscar por ID, SKU, código de barras, nombre, marca, modelo, categoría o proveedor','search',chosen('q'),'maxlength="180" autocomplete="off"')+
-  select('stock','Disponibilidad',[['','Todas'],['available','Disponible'],['low','Stock bajo'],['empty','Agotado']],chosen('stock'))+
+  select('stock','Disponibilidad',[['','Todas'],['available','Disponible'],['low','Stock bajo'],['empty','Agotado'],['inconsistent','Inconsistente']],chosen('stock'))+
   select('active','Estado',[['','Todos'],['true','Activo'],['false','Inactivo']],chosen('active'))+
   select('brand','Marca',[['','Todas'],...options(brands)],chosen('brand'))+
   select('category_id','Categoría',[['','Todas'],...options(categories)],chosen('category_id'))+
@@ -71,7 +71,7 @@ window.AmaruCommercial=function(ctx){
   }
   if(view==='resumen'){
    const [s,recent]=await Promise.all([api('stock/summary/'),api('stock-movements/')]);
-   const values=[['Productos',s.products],['Unidades físicas',s.physical],['Disponibles',s.available],['Reservadas',s.reserved],['Stock bajo',s.low],['Agotados',s.empty]];
+   const values=[['Productos',s.products],['Unidades físicas',s.physical],['Disponibles',s.available],['Reservadas',s.reserved],['Stock bajo',s.low],['Agotados',s.empty],['Inconsistencias',s.inconsistent]];
    if(s.value!==undefined)values.push(['Valor a costo',currency(s.value)]);
    screen.innerHTML+='<div class="stats">'+values.map(([l,n])=>`<article class="stat"><div>${l}</div><strong>${esc(n)}</strong></article>`).join('')+'</div>'+
     panel('Movimientos recientes',table(['Fecha','Producto','Tipo','Cantidad','Stock final'],recent.results.slice(0,8).map(m=>[esc(date(m.created_at)),esc(m.name),esc({entry:'Entrada',exit:'Salida',adjustment:'Ajuste'}[m.kind]||m.kind),m.delta,m.after])))+
@@ -101,7 +101,7 @@ window.AmaruCommercial=function(ctx){
    esc([r.brand_name,r.model_name].filter(Boolean).join(' · ')),esc([r.category_name,r.supplier_name].filter(Boolean).join(' · ')),
    esc(r.location||'—')+'<br>'+ (r.sale_price==null?'Precio por confirmar':'Venta '+currency(r.sale_price))+
     (r.unit_cost!=null?'<br>Costo '+currency(r.unit_cost):''),r.quantity,r.reserved,r.available,r.minimum,
-   !r.active?'Inactivo':r.available===0?'Agotado':r.available<=r.minimum?'Stock bajo':'Disponible',
+   r.deficit?'Inconsistente · déficit de '+r.deficit:!r.active?'Inactivo':r.available===0?'Agotado':r.available<=r.minimum?'Stock bajo':'Disponible',
    actionBar((canMove?btn(['entry','exit','adjustment'].includes(view)?{entry:'Registrar entrada',exit:'Registrar salida',adjustment:'Ajustar stock'}[view]:'Registrar movimiento','commerce-move',r.id+':'+view):'')+
     (has('change_inventory')?btn('Configurar','commerce-stock-config',r.id):'')+
     (r.variant?link('Imprimir etiqueta','/api/stock/'+r.id+'/label/'):'')+link('Kardex','inventario.html?vista=historial&item='+r.id))])))+pages(data);

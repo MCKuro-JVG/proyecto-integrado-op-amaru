@@ -1,11 +1,12 @@
 """Precios y stock del carrito, transferencia de demostración y solicitudes de cotización."""
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Prefetch, Q, Sum
+from django.db.models import Prefetch
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
-from rest_framework import serializers
-from rest_framework.decorators import api_view
+from django.views.decorators.csrf import csrf_protect
+from rest_framework import permissions, serializers
+from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
@@ -13,7 +14,8 @@ from rest_framework.decorators import throttle_classes
 
 from .catalog_requests import own_client
 from .membership import verified_agreement
-from .models import Client, Inquiry, Prescription, Product, ProductVariant, PurchaseLine, Quote, QuoteLine
+from . import stock
+from .models import Client, Inquiry, Inventory, Prescription, Product, PurchaseLine, Quote, QuoteLine
 from .services import DIRECT_PURCHASE_SERVICE, audit
 
 
@@ -114,7 +116,8 @@ def register(client, user, values, *, payment=False):
     if existing:
         confirm_retry(existing, client, values)
         return existing, False
-    products = Product.objects.select_for_update().filter(pk__in={x['product'] for x in selections}, active=True).order_by('pk').in_bulk()
+    products = {p.pk: p for p in Product.objects.select_for_update().filter(
+        pk__in={x['product'] for x in selections}, active=True).order_by('pk')}
     if len(products) != len({x['product'] for x in selections}):
         raise Conflict('Un producto dejó de estar disponible. Revisa el carrito.')
     if any(product.mining_only for product in products.values()) and not (agreement and hasattr(agreement, 'union')):
@@ -131,18 +134,21 @@ def register(client, user, values, *, payment=False):
         raise Conflict('La receta necesita revisión óptica antes de comprar este producto.')
     if payment and any(product.reference_price is None for product in products.values()):
         raise Conflict('Hay productos sin precio registrado. Solicita una cotización.')
+    # Bloquea todas las existencias del producto para detectar déficits y respetar las reservas.
+    locked = Inventory.objects.select_for_update().filter(variant__product_id__in=products).order_by('pk')
+    balances = {item.variant_id: item.quantity - stock.reserved(item) for item in locked}
     lines = []
     for selection in selections:
         product = products[selection['product']]
         if selection['variant'] not in (product.variants or ['']):
             raise Conflict('Una variante cambió. Revisa el producto en el catálogo.')
-        from .stock import reserved
-        variant = product.stock_variants.filter(label=selection['variant'], active=True).first()
-        if payment or product.stock_variants.exists():
-            from .models import Inventory
-            item = Inventory.objects.select_for_update().filter(variant=variant).first() if variant else None
-            if not item or selection['quantity'] > item.quantity - reserved(item):
-                raise Conflict('No hay stock suficiente para una de las variantes. Revisa las cantidades.')
+        variants = list(product.stock_variants.all())
+        variant = next((option for option in variants if option.label == selection['variant'] and option.active), None)
+        if payment or values['mode'] == 'compra' or variants:
+            deficit = any(balances.get(option.pk, 0) < 0 for option in variants)
+            available = balances.get(variant.pk, 0) if variant and not deficit else 0
+            if selection['quantity'] > available:
+                raise Conflict(stock.shortage(selection_label(product, selection['variant']), available))
         lines.append(PurchaseLine(product=product, product_name=product.name, variant=selection['variant'],
             quantity=selection['quantity'], unit_price=product.reference_price,
             characteristics={field: getattr(product, field) for field in ('sku', 'category', 'lens_type', 'crystal', 'color', 'treatments', 'requires_prescription')}))
@@ -162,43 +168,58 @@ def register(client, user, values, *, payment=False):
     return row, True
 
 
-@api_view(['POST'])
-def preview(request):
-    from .benefits import calculate
-    client = own_client(request.user)
-    form = CartInput(data=request.data)
-    form.is_valid(raise_exception=True)
-    lines = []
-    selections = form.validated_data['items']
-    variants = ProductVariant.objects.select_related('stock').annotate(
-        reserved_quantity=Sum('stock__reservations__quantity', filter=Q(
-            stock__reservations__state='active', stock__reservations__expires_at__gt=timezone.now(),
-        ), default=0),
-    )
+def selection_label(product, variant):
+    return f'{product.name} · {variant}' if variant else product.name
+
+
+def check_cart(selections, client):
+    from .unions import membership_for
+
     products = Product.objects.filter(active=True).prefetch_related(
-        Prefetch('stock_variants', queryset=variants, to_attr='checkout_variants'),
+        Prefetch('stock_variants', queryset=stock.catalog_variants(), to_attr='catalog_variants'),
     ).in_bulk({item['product'] for item in selections})
-    blockers, review = [], []
-    recipe_review = False
+    if any(product.mining_only for product in products.values()) and not (client and membership_for(client)):
+        raise PermissionDenied('Se requiere una afiliación sindical vigente para estos productos.')
+    checked = []
     for selected in selections:
         product = products.get(selected['product'])
         if product is None:
             raise Conflict('Un producto dejó de estar disponible. Revisa el carrito.')
-        if product.mining_only:
-            from .unions import membership_for
-            if not membership_for(client):
-                raise PermissionDenied()
-        if selected['variant'] not in (product.variants or ['']):
-            raise ValidationError('La variante no corresponde al producto.')
-        variant = next((row for row in product.checkout_variants if row.label == selected['variant'] and row.active), None)
-        stock = getattr(variant, 'stock', None)
-        label = f"{product.name} · {selected['variant']}" if selected['variant'] else product.name
-        if product.checkout_variants and not stock:
-            blockers.append(f'{label}: la variante seleccionada no está disponible.')
-        elif stock and selected['quantity'] > stock.quantity - variant.reserved_quantity:
-            blockers.append(f'{label}: stock insuficiente para la cantidad seleccionada.')
-        elif not stock:
-            review.append(f'{label}: sin existencias registradas para compra directa.')
+        options = stock.catalog_availability(product)
+        if selected['variant'] not in options:
+            raise Conflict('Una variante cambió. Revisa el producto en el catálogo.')
+        _, available = options[selected['variant']]
+        checked.append((selected, product, available))
+    return checked
+
+
+@api_view(['POST'])
+@permission_classes([permissions.AllowAny])
+@csrf_protect
+def cart_stock(request):
+    # La cesta de la pestaña consulta el servidor sin crear reservas.
+    form = CartInput(data=request.data)
+    form.is_valid(raise_exception=True)
+    client = Client.objects.filter(user=request.user, active=True).first() if request.user.is_authenticated else None
+    for selected, product, available in check_cart(form.validated_data['items'], client):
+        if selected['quantity'] > available:
+            raise Conflict(stock.shortage(selection_label(product, selected['variant']), available))
+    return Response({'available': True}, headers={'Cache-Control': 'no-store'})
+
+
+@api_view(['POST'])
+def preview(request):
+    from .benefits import calculate
+
+    client = own_client(request.user)
+    form = CartInput(data=request.data)
+    form.is_valid(raise_exception=True)
+    lines, blockers, review = [], [], []
+    recipe_review = False
+    for selected, product, available in check_cart(form.validated_data['items'], client):
+        label = selection_label(product, selected['variant'])
+        if selected['quantity'] > available:
+            blockers.append(stock.shortage(label, available))
         if product.reference_price is None:
             review.append(f'{label}: sin precio registrado.')
         if needs_recipe_review(product):

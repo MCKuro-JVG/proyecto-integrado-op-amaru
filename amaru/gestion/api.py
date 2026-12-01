@@ -109,12 +109,10 @@ class Products(Records):
         client = self.catalog_client
         queryset = super().get_queryset().filter(active=True).select_related('brand', 'model', 'stock_category')
         if self.action in ('list', 'retrieve'):
-            from django.db.models import Prefetch, Sum
-            from django.db.models.functions import Coalesce
-            variants = ProductVariant.objects.select_related('stock').annotate(
-                held=Coalesce(Sum('stock__reservations__quantity', filter=Q(
-                    stock__reservations__state='active', stock__reservations__expires_at__gt=timezone.now())), 0))
-            queryset = queryset.prefetch_related(Prefetch('stock_variants', queryset=variants, to_attr='catalog_variants'))
+            from django.db.models import Prefetch
+            from .stock import catalog_variants
+            queryset = queryset.prefetch_related(Prefetch(
+                'stock_variants', queryset=catalog_variants(), to_attr='catalog_variants'))
         mining = self.request.query_params.get('scope') == 'mining'
         if mining:
             if not client or not membership_for(client):
@@ -513,6 +511,18 @@ class Audits(viewsets.ReadOnlyModelViewSet):
 class Inventories(Records):
     queryset=Inventory.objects.all()
     serializer_class=InventorySerializer
+
+    @transaction.atomic
+    def perform_create(self, serializer):
+        from .stock import move
+
+        quantity = serializer.validated_data.get('quantity', 0)
+        item = serializer.save(quantity=0)
+        if quantity:
+            movement = move(item.pk, self.request.user, kind='entry', quantity=quantity,
+                            reason='Saldo inicial desde inventario anterior', operation=uuid4())
+            item.quantity = movement.after
+        audit(self.request.user, 'Registro de inventario creado mediante API', item)
 
     @transaction.atomic
     def perform_update(self, serializer):

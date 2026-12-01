@@ -43,7 +43,7 @@ def convert_quote(quote_id,user,inventory_id=None,*,payment_approval=False):
         raise ValidationError('El pago debe ser aprobado antes de generar la orden.')
     from .stock import reserve_quote
     if q.lines.exists():
-        reserve_quote(q, user, paid=bool(payment))
+        reserve_quote(q, user, paid=bool(payment), for_payment=bool(payment))
     item=None
     if inventory_id:
         item=Inventory.objects.select_for_update().get(pk=inventory_id)

@@ -193,6 +193,12 @@ class Variants(Records):
         Inventory.objects.create(variant=row, name=f'{product.name} {row.label}'.strip(), category=product.category)
         audit(self.request.user, 'Variante inventariable creada', row)
 
+    @transaction.atomic
+    def perform_update(self, serializer):
+        # La publicación de una variante se serializa con la creación del pago.
+        Product.objects.select_for_update().get(pk=serializer.instance.product_id)
+        super().perform_update(serializer)
+
 
 class StockSerializer(serializers.ModelSerializer):
     sku = serializers.CharField(source='variant.sku', read_only=True, default='')
@@ -211,20 +217,24 @@ class StockSerializer(serializers.ModelSerializer):
     supplier_name = serializers.CharField(source='variant.supplier.name', read_only=True, default='')
     reserved = serializers.SerializerMethodField()
     available = serializers.SerializerMethodField()
+    deficit = serializers.SerializerMethodField()
     active = serializers.BooleanField(source='variant.active', read_only=True, default=True)
 
     class Meta:
         model = Inventory
         fields = ['id', 'name', 'category', 'variant', 'quantity', 'minimum', 'location', 'unit_cost', 'notes',
                   'sku', 'barcode', 'product_id', 'product_name', 'product_code', 'variant_label', 'color', 'size', 'sale_price',
-                  'brand_name', 'model_name', 'category_name', 'supplier_name', 'reserved', 'available', 'active']
+                  'brand_name', 'model_name', 'category_name', 'supplier_name', 'reserved', 'available', 'deficit', 'active']
         read_only_fields = ['name', 'category', 'variant', 'quantity']
 
     def get_reserved(self, obj):
-        return obj.quantity - obj.available_units if hasattr(obj, 'available_units') else stock.reserved(obj)
+        return obj.reserved_units if hasattr(obj, 'reserved_units') else stock.reserved(obj)
 
     def get_available(self, obj):
-        return obj.quantity - self.get_reserved(obj)
+        return max(0, obj.quantity - self.get_reserved(obj))
+
+    def get_deficit(self, obj):
+        return max(0, self.get_reserved(obj) - obj.quantity)
 
     def to_representation(self, obj):
         data = super().to_representation(obj)
@@ -258,13 +268,7 @@ class MovementInput(serializers.Serializer):
 PAYMENTS_FOR_REVIEW = ('submitted', 'review')
 
 
-def stock_with_availability(rows):
-    from django.db.models import OuterRef, Subquery, IntegerField, Value, F
-    from django.db.models.functions import Coalesce
-    reserved = StockReservation.objects.filter(
-        inventory_id=OuterRef('pk'), state='active', expires_at__gt=timezone.now(),
-    ).values('inventory').annotate(n=Sum('quantity')).values('n')
-    return rows.annotate(available_units=F('quantity') - Coalesce(Subquery(reserved, output_field=IntegerField()), Value(0)))
+stock_with_availability = stock.with_availability
 
 
 class Stocks(Records):
@@ -308,6 +312,8 @@ class Stocks(Records):
             rows = rows.filter(available_units__gt=0, available_units__lte=F('minimum'))
         elif availability == 'available':
             rows = rows.filter(available_units__gt=0)
+        elif availability == 'inconsistent':
+            rows = rows.filter(balance_units__lt=0)
         return rows
 
     @action(detail=True, methods=['post'])
@@ -328,11 +334,12 @@ class Stocks(Records):
         from django.db.models import Count, F
         from django.db.models.functions import Coalesce
         rows = self.get_queryset()
-        data = rows.aggregate(items=Count('pk'), physical=Coalesce(Sum('quantity'), 0), available=Coalesce(Sum('available_units'), 0),
-            low=Count('pk',filter=Q(available_units__gt=0,available_units__lte=F('minimum'))),
-            empty=Count('pk',filter=Q(available_units=0)))
+        data = rows.aggregate(items=Count('pk'), physical=Coalesce(Sum('quantity'), 0),
+            available=Coalesce(Sum('available_units'), 0), reserved=Coalesce(Sum('reserved_units'), 0),
+            low=Count('pk', filter=Q(available_units__gt=0, available_units__lte=F('minimum'))),
+            empty=Count('pk', filter=Q(available_units=0, balance_units__gte=0)),
+            inconsistent=Count('pk', filter=Q(balance_units__lt=0)))
         data['products'] = Product.objects.count()
-        data['reserved'] = data['physical'] - data['available']
         if request.user.has_perm('gestion.change_transferconfiguration'):
             data['value'] = str(rows.aggregate(value=Sum(F('unit_cost')*F('quantity')))['value'] or 0)
         return private(data)
@@ -361,13 +368,13 @@ class Stocks(Records):
             raise PermissionDenied()
         out = StringIO()
         writer = csv.writer(out)
-        writer.writerow(['Artículo', 'SKU', 'Físico', 'Reservado', 'Disponible', 'Mínimo'])
+        writer.writerow(['Artículo', 'SKU', 'Físico', 'Reservado', 'Disponible', 'Mínimo', 'Déficit'])
         for row in self.get_queryset().iterator(chunk_size=100):
             name = row.name
             if name.startswith(('=', '+', '-', '@')):
                 name = "'" + name
             writer.writerow([name, "'" + row.variant.sku if row.variant_id else '', row.quantity,
-                             row.quantity-row.available_units, row.available_units, row.minimum])
+                             row.reserved_units, row.available_units, row.minimum, max(0, -row.balance_units)])
         response = HttpResponse('\ufeff'+out.getvalue(), content_type='text/csv; charset=utf-8')
         response['Content-Disposition'] = 'attachment; filename="inventario.csv"'
         return response
@@ -523,7 +530,7 @@ def create_payment(q, user, *, expected_amount=None):
     q.original_amount, q.amount, q.benefit_snapshot = original, final, snapshot
     q.confirmed_at, q.confirmed_by = timezone.now(), user
     q.save(update_fields=['original_amount', 'amount', 'benefit_snapshot', 'confirmed_at', 'confirmed_by', 'updated_at'])
-    stock.reserve_quote(q, user)
+    stock.reserve_quote(q, user, for_payment=True)
     config, _ = TransferConfiguration.objects.get_or_create(pk=1)
     bank = BankSerializer(config).data
     # Campos operativos quedan preparados en configuración; la demostración entrega datos inoperativos.
@@ -572,7 +579,7 @@ def submit_voucher(request, pk):
                 raise ValidationError('El pago ya tiene un comprobante pendiente o está cerrado.')
             if previous:
                 raise ValidationError('Este comprobante ya fue enviado. Selecciona un archivo corregido.')
-            stock.reserve_quote(q, request.user)
+            stock.reserve_quote(q, request.user, for_payment=True)
             voucher = PaymentVoucher(payment=payment, declared_amount=form.validated_data['declared_amount'], sha256=digest.hexdigest(), submitted_by=request.user)
             voucher.file.save(upload.name, upload, save=False)
             saved = voucher.file
@@ -639,7 +646,6 @@ def review_payment(request, pk):
     if data['state'] == 'approved':
         if not data['bank_checked'] or voucher.declared_amount != payment.amount:
             raise ValidationError('Confirma el contraste bancario y verifica que el monto declarado coincida.')
-        stock.reserve_quote(q, request.user, paid=True)
         convert_quote(q.pk, request.user, payment_approval=True)
     if data['state'] == 'cancelled':
         if Order.objects.filter(quote=q).exists():
