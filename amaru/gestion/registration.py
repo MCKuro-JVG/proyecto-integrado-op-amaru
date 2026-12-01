@@ -1,10 +1,11 @@
-"""Registro público y activación por verificación administrativa."""
+"""Registro particular directo y regularización de solicitudes antiguas."""
 from collections.abc import Mapping
 import re
 import secrets
 import time
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Group
 from django.contrib.auth.password_validation import validate_password
 from django.core import signing
 from django.core.cache import cache
@@ -20,15 +21,17 @@ from rest_framework.response import Response
 
 from .catalog_requests import own_client
 from .membership import verified_agreement
-from .models import Client, ClientRegistration
+from .models import AgreementRepresentative, Audit, Client, ClientRegistration, UnionMembership
 from .services import audit, record_consent
 from .validators import normalize_rut
 
 PRIVACY_VERSION = 'academica-1'
 CHALLENGE_SALT = 'gestion.client_registration.v1'
 REVIEW_PERMISSION = 'gestion.change_clientregistration'
-PENDING_MESSAGE = (
-    'Si la solicitud puede procesarse, nuestro equipo verificará tu correo e identidad antes de activar tu cuenta.'
+SUCCESS_MESSAGE = 'Tu cuenta ha sido creada correctamente. Ya puedes iniciar sesión.'
+CONFLICT_MESSAGE = (
+    'No fue posible crear una cuenta con esos datos. Si ya tienes acceso, inicia sesión o recupera tu contraseña. '
+    'Si necesitas vincular una ficha anterior, contacta a Ópticas Amaru.'
 )
 
 
@@ -95,39 +98,49 @@ def challenge_valid(token):
         return False
 
 
-def registration_exists(email, rut):
+def registration_conflict(email, rut):
     return (
         ClientRegistration.objects.filter(Q(email=email) | Q(rut=rut)).exists()
         or get_user_model().objects.filter(Q(email__iexact=email) | Q(username__iexact=email)).exists()
+        or Client.objects.filter(Q(rut=rut) | Q(email__iexact=email)).exists()
     )
 
 
-def create_pending(data):
+def assign_customer_group(user):
+    group, _ = Group.objects.get_or_create(name='Cliente')
+    # La ficha habilita el autoservicio. Un grupo modificado no debe elevar los permisos de un alta pública.
+    if not group.permissions.exists():
+        user.groups.add(group)
+
+
+def create_personal_account(data):
     email, rut = data['email'], data['rut']
-    if registration_exists(email, rut):
-        return
+    if registration_conflict(email, rut):
+        return False
     try:
         with transaction.atomic():
+            # Las restricciones únicas resuelven carreras sin asociar la solicitud a una ficha preexistente.
             user = get_user_model().objects.create_user(
                 username=email, email=email, first_name=data['name'][:150],
-                password=data['password'], is_active=False,
+                password=data['password'], is_active=True,
             )
+            assign_customer_group(user)
             registration = ClientRegistration.objects.create(
                 user=user, rut=rut, email=email, name=data['name'], phone=data['phone'],
                 privacy_version=PRIVACY_VERSION, promotions=data['promotions'],
+                approved_at=timezone.now(), activation_method=ClientRegistration.ActivationMethod.SELF_SERVICE,
             )
-            # Una ficha previa se vincula únicamente después de verificar la identidad.
-            client, created = Client.objects.get_or_create(rut=rut, defaults={
-                'name': data['name'], 'email': email, 'phone': data['phone'],
-                'user': user, 'category': 'particular', 'active': False,
-            })
-            if created:
-                record_consent(client, None)
-            audit(None, 'Solicitud pública de cuenta de cliente', registration)
+            client = Client.objects.create(
+                rut=rut, name=data['name'], email=email, phone=data['phone'],
+                user=user, category='particular', active=True,
+            )
+            record_consent(client, user)
+            audit(user, 'Alta inmediata de cuenta particular', registration)
     except IntegrityError:
-        # Una petición concurrente puede haber reservado el RUT o correo.
-        if not registration_exists(email, rut):
+        if not registration_conflict(email, rut):
             raise
+        return False
+    return True
 
 
 @api_view(['GET', 'POST'])
@@ -152,8 +165,8 @@ def register(request):
         form = RegistrationInput(data=request.data)
         form.is_valid(raise_exception=True)
         count_registration_event(key)
-        create_pending(form.validated_data)
-        result = Response({'detail': PENDING_MESSAGE}, status=202)
+        created = create_personal_account(form.validated_data)
+        result = Response({'detail': SUCCESS_MESSAGE if created else CONFLICT_MESSAGE}, status=201 if created else 409)
     result['Cache-Control'] = 'no-store'
     return result
 
@@ -167,6 +180,45 @@ def count_registration_event(key):
             cache.add(key, 1, 300)
 
 
+LEGACY_RESULTS = {
+    'provisioned': 'Ficha particular vinculada, pendiente de verificar',
+    'identity': 'Vinculación o creación de ficha tras verificar identidad',
+    'conflict': 'Cuenta o ficha con duplicados, vínculo previo o cambios que requieren revisión separada',
+    'organization': 'Afiliación o representación que requiere su propio procedimiento',
+    'held': 'Ficha inactiva o cambio administrativo previo que requiere revisión de seguridad',
+}
+
+
+def legacy_registration_state(registration, user, client):
+    same_email = Q(email__iexact=registration.email) | Q(username__iexact=registration.email)
+    linked = client is not None and client.user_id == user.pk
+    if (registration.activation_method or user.is_active or user.is_staff or user.is_superuser or user.groups.exists()
+            or user.user_permissions.exists() or user.username != registration.email
+            or user.email != registration.email or not user.has_usable_password()
+            or get_user_model().objects.filter(same_email).exclude(pk=user.pk).exists()
+            or Client.objects.filter(email__iexact=registration.email).exclude(rut=registration.rut).exists()
+            or Client.objects.filter(user=user).exclude(rut=registration.rut).exists()
+            or (client is not None and client.user_id not in (None, user.pk))
+            or (linked and (client.active or
+                            (client.name, client.email, client.phone) !=
+                            (registration.name, registration.email, registration.phone)))):
+        return 'conflict'
+    if (AgreementRepresentative.objects.filter(user=user).exists()
+            or (client is not None and (client.category != 'particular' or client.agreement_id
+                                        or client.union_memberships.exists()))
+            or UnionMembership.objects.filter(rut=registration.rut, state=UnionMembership.State.ACTIVE).exists()):
+        return 'organization'
+    changed_by_staff = Q(model='user', record_id=user.pk)
+    if client is not None:
+        changed_by_staff |= Q(model='client', record_id=client.pk)
+    # Un historial administrativo posterior exige revisión separada de una posible suspensión.
+    if ((client is not None and client.user_id is None and not client.active)
+            or Audit.objects.filter(changed_by_staff, at__gte=registration.created_at,
+                                    action='Actualización administrativa').exists()):
+        return 'held'
+    return 'provisioned' if linked else 'identity'
+
+
 @transaction.atomic
 def approve_registration(registration_id, reviewer, *, email_verified, identity_verified, note):
     if not reviewer.is_active or not reviewer.is_staff or not reviewer.has_perm(REVIEW_PERMISSION):
@@ -178,20 +230,12 @@ def approve_registration(registration_id, reviewer, *, email_verified, identity_
     if registration.approved_at:
         raise ValidationError('Esta cuenta ya fue activada.')
     user = get_user_model().objects.select_for_update().get(pk=registration.user_id)
-    if (user.is_active or user.is_staff or user.is_superuser or user.groups.exists()
-            or user.user_permissions.exists() or user.username != registration.email
-            or user.email != registration.email or not user.has_usable_password()):
-        raise ValidationError('La cuenta pendiente tiene cambios que requieren revisión separada.')
-
     client = Client.objects.select_for_update().filter(rut=registration.rut).first()
-    provisioned = bool(client and client.user_id == user.pk and not client.active)
-    if not provisioned and ((client and client.user_id) or Client.objects.filter(user=user).exists()):
-        raise ValidationError('No se puede vincular la ficha: está inactiva, ya tiene cuenta o hay un vínculo previo.')
+    state = legacy_registration_state(registration, user, client)
+    if state not in ('provisioned', 'identity'):
+        raise ValidationError(LEGACY_RESULTS[state] + '.')
     if client:
-        if not provisioned and not client.active:
-            raise ValidationError('La ficha está inactiva y requiere revisión separada.')
-        if provisioned:
-            client.active = True
+        client.active = True
         client.user = user
         client.save(update_fields=['user', 'active', 'updated_at'])
         audit(reviewer, 'Vinculación de ficha tras verificar identidad', client)
@@ -204,12 +248,12 @@ def approve_registration(registration_id, reviewer, *, email_verified, identity_
 
     registration.approved_at = timezone.now()
     registration.approved_by = reviewer
+    registration.activation_method = ClientRegistration.ActivationMethod.LEGACY_VERIFIED
     registration.verification_note = note
-    registration.save(update_fields=['approved_at', 'approved_by', 'verification_note'])
+    registration.save(update_fields=['approved_at', 'approved_by', 'activation_method', 'verification_note'])
     user.is_active = True
     user.save(update_fields=['is_active'])
-    from django.contrib.auth.models import Group
-    user.groups.add(Group.objects.get_or_create(name='Cliente')[0])
+    assign_customer_group(user)
     audit(reviewer, 'Activación de cuenta con correo e identidad verificados', registration)
     return client
 

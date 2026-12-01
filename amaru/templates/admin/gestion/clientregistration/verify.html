@@ -7,7 +7,7 @@
 {% else %}
 <p>No existe una ficha para este RUT. Se creará al activar la cuenta.</p>
 {% endif %}
-<p>Confirma el control del correo por un canal institucional y coteja presencialmente la identidad y el RUT. No registres códigos, contraseñas ni copias de documentos.</p>
+<p>Este trámite corresponde a cuentas del proceso anterior. Confirma el control del correo por un canal institucional y coteja presencialmente la identidad y el RUT. Registra únicamente la referencia interna de la verificación.</p>
 <form method="post">
   {% csrf_token %}
   {{ form.as_p }}

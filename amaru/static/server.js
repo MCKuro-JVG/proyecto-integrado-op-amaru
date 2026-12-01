@@ -89,13 +89,12 @@ async function renderRegistration(){
   '<label class="check wide"><input type="checkbox" name="promotions">Autorizo recibir promociones (opcional).</label>'+
   '<div class="signup-trap" aria-hidden="true"><label for="signup-website">Sitio web (dejar vacío)</label><input id="signup-website" name="website" tabindex="-1" autocomplete="off"></div>'+
   `<input type="hidden" name="challenge" value="${esc(setup.challenge)}"><input type="hidden" name="privacy_version" value="${esc(setup.privacy_version)}">`,
-  'Crear mi cuenta')+link('Volver a Iniciar sesión','consulta.html'))+
- note('Nuestro equipo verificará tus datos antes de activar tu cuenta.');
+  'Crear mi cuenta')+link('Volver a Iniciar sesión','consulta.html?vista=acceso'));
  screen.querySelector('[data-form=register]').dataset.readyAt=Date.now()+2100;
 }
 function renderPrivacy(){
  screen.innerHTML=head('Política de privacidad del registro')+panel('Uso de los datos',
-  '<p>Ópticas Amaru usa tu nombre, RUT y datos de contacto para revisar tu solicitud, verificar tu identidad y administrar tu cuenta. Una ficha existente solo puede vincularse después de la verificación.</p>'+
+  '<p>Ópticas Amaru usa tu nombre, RUT y datos de contacto para gestionar tu cuenta. Vincular una ficha anterior requiere verificar la identidad de su titular.</p>'+
   '<p>Las solicitudes de registro son privadas. La contraseña se guarda mediante un hash y no puede consultarse desde el sistema. La autorización de promociones es opcional y no condiciona la creación de la cuenta.</p>'+
   '<p>Para revisar, corregir o retirar los datos de la cuenta, solicita ayuda al personal autorizado de la óptica. Esta es una demostración académica: usa solo datos ficticios y no ingreses antecedentes clínicos reales.</p>'+
   link('Volver al registro','registro.html'));
@@ -296,7 +295,7 @@ async function render(){
  else screen.innerHTML=head('Módulo no disponible');
  }catch(e){error(e);}finally{document.documentElement.dataset.amaruReady='true';}
 }
-function accountStatus(){return note('Tu cuenta aún no tiene una ficha habilitada para comprar. Contacta con Ópticas Amaru para revisar la activación.')+
+function accountStatus(){return note('Tu cuenta aún no tiene una ficha habilitada para comprar. Contacta con Ópticas Amaru para revisar el acceso.')+
  link('Contactar con Ópticas Amaru','formulario_remoto.html?tipo=contacto');}
 
 async function renderCustomerOrders(){
@@ -1069,7 +1068,7 @@ document.addEventListener('submit',async e=>{
    const wait=Number(f.dataset.readyAt)-Date.now();
    if(wait>0)await new Promise(resolve=>setTimeout(resolve,wait));
    const r=await api('register/',{method:'POST',body:{...data,privacy:!!data.privacy,promotions:!!data.promotions}});
-   f.reset();screen.innerHTML=head('Solicitud recibida')+note(r.detail)+link('Volver a Iniciar sesión','consulta.html');return;
+   f.reset();screen.innerHTML=head('Cuenta creada')+note(r.detail)+link('Iniciar sesión','consulta.html?vista=acceso');return;
  }
  case 'account-recipe':{
    await api('my-prescriptions/',{method:'POST',body:new FormData(f)});
