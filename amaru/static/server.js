@@ -298,13 +298,22 @@ async function render(){
 function accountStatus(){return note('Tu cuenta aún no tiene una ficha habilitada para comprar. Contacta con Ópticas Amaru para revisar el acceso.')+
  link('Contactar con Ópticas Amaru','formulario_remoto.html?tipo=contacto');}
 
-async function renderCustomerOrders(){
- if(params.get('vista')==='perfil'){
-  screen.innerHTML=head('Mi perfil',session.display_name)+link('Cambiar contraseña','/mi-cuenta/contrasena/')+
-   (session.client_active?await renderMyAccount():accountStatus());
-  if(location.hash==='#mis-cotizaciones')screen.querySelector('#mis-cotizaciones')?.scrollIntoView();
+async function renderProfile(){
+ const workLinks=workAccountLinks();
+ const profile=head('Mi perfil',session.display_name)+
+  (session.role_label?'<p>'+esc(accountRoleName())+'</p>':'')+
+  link('Cambiar contraseña','/mi-cuenta/contrasena/');
+ if(workLinks.length){
+  // El perfil de trabajo ofrece sus accesos aunque la cuenta no tenga ficha de compra.
+  screen.innerHTML=profile+panel('Accesos de tu cuenta','<div class="actions">'+workLinks.join('')+'</div>');
   return;
  }
+ screen.innerHTML=profile+(session.client_active?await renderMyAccount():accountStatus());
+ if(location.hash==='#mis-cotizaciones')screen.querySelector('#mis-cotizaciones')?.scrollIntoView();
+}
+
+async function renderCustomerOrders(){
+ if(params.get('vista')==='perfil')return renderProfile();
  const data=await list('orders/');
  screen.innerHTML=head('Mis pedidos')+ordersTable(data.results,true)+(data.count?pages(data):'');
  if(session.client_active&&!has('view_order'))screen.insertAdjacentHTML('beforeend',await commercial.myPayments()+await renderMyAccount());
@@ -1376,9 +1385,22 @@ function updateCartCount(){
  if(cart)cart.textContent=quantity?'Carrito ('+quantity+')':'Carrito';
 }
 
+function accountRoleName(){
+ return session.organization_name?session.role_label+' · '+session.organization_name:session.role_label;
+}
+
 function identityLabel(){
- const role=session.organization_name?session.role_label+' · '+session.organization_name:session.role_label;
- return '<span class="session-identity"><strong>'+esc(session.display_name)+'</strong><small>'+esc(role)+'</small></span>';
+ return '<span class="session-identity"><strong>'+esc(session.display_name)+'</strong><small>'+esc(accountRoleName())+'</small></span>';
+}
+
+function workAccountLinks(){
+ if(session.staff){
+  const links=[link('Panel del personal','dashboard.html')];
+  if(session.django_admin)links.push(link('Administración del sistema','/admin/'));
+  return links;
+ }
+ if(session.union||session.representative)return [link('Acceso de representantes','representante.html')];
+ return [];
 }
 
 function showPublicAccount(){
@@ -1389,14 +1411,10 @@ function showPublicAccount(){
  if(!session.has_benefits&&!session.union&&!session.representative&&!session.staff){
   document.querySelector('[data-convenios-nav]')?.remove();
  }
- const accountLinks=[];
- if(session.staff){
-  accountLinks.push(link('Panel del personal','dashboard.html'));
-  if(session.django_admin)accountLinks.push(link('Administración del sistema','/admin/'));
- }else if(session.union||session.representative){
-  accountLinks.push(link('Acceso de representantes','representante.html'));
- }else{
-  accountLinks.push(link('Mi perfil','consulta.html?vista=perfil'),link('Mis pedidos','consulta.html'));
+ const workLinks=workAccountLinks();
+ const accountLinks=[link('Mi perfil','consulta.html?vista=perfil'),...workLinks];
+ if(!workLinks.length){
+  accountLinks.push(link('Mis pedidos','consulta.html'));
   if(session.client_active){
    accountLinks.push(link('Mis cotizaciones','consulta.html?vista=perfil#mis-cotizaciones'),link('Mis pagos','pagos.html'));
    if(session.has_benefits)accountLinks.push(link('Mis beneficios','mis_beneficios.html'));
