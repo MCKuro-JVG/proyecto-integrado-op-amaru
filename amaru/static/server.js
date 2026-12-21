@@ -180,7 +180,7 @@ async function renderUnion(){
  screen.innerHTML=head('Panel del Sindicato',u.name)+'<div class="actions union-nav">'+link('Códigos QR de atención','qr_organizacion.html?organizacion='+u.agreement_id)+link('Beneficios institucionales','mis_beneficios.html')+'</div>'+`<nav class="actions union-nav" aria-label="Panel del Sindicato">${nav}</nav>`;
  let content;
  if(selected==='convenio'){
-  content=panel('Mi convenio',`<p>${esc(u.identifier)} · ${esc(unionStates[u.state])}</p>
+  content=panel('Mi convenio',`<p>${esc(u.display_identifier||u.identifier)} · ${esc(unionStates[u.state])}</p>
    <p>Vigencia: ${textDate(u.starts_on)} a ${textDate(u.ends_on)}</p><p>${esc(u.institutional_details)}</p>`+unionDocument(u));
  }else if(selected==='firma'){
   const doc=u.document;
@@ -189,7 +189,7 @@ async function renderUnion(){
  }else if(selected==='trabajadores'||selected==='accesos'){
   content=panel(selected==='accesos'?'Administrar accesos':'Mis trabajadores',
    table(['Trabajador','RUT','Contacto','Calidad','Fecha','Validación / cuenta','Acciones'],data.workers.map(r=>[
-    esc(r.name),esc(r.rut),esc(r.email)+'<br>'+esc(r.phone),esc(r.role),
+    esc(r.display_name||r.name),esc(r.rut),esc(r.email)+'<br>'+esc(r.phone),esc(r.role),
     esc(date(r.created_at)),badge(unionStates[r.state])+'<p>'+esc(r.account_state)+'</p>'+(r.recovery_requested_at?'<p>Recuperación solicitada</p>':''),
     `<div class="actions union-nav">${workerActions(r,u.available)}</div>`])));
  }else if(selected==='crear'){
@@ -219,7 +219,7 @@ async function renderUnionAdmin(){
  if(organization&&/^\d+$/.test(organization)){
   const data=await api('unions/'+organization+'/workers/');
   screen.innerHTML=head('Trabajadores del sindicato',data.union.name)+link('Volver a sindicatos','sindicatos.html')+
-   table(['Trabajador','RUT','Calidad','Estado'],data.workers.map(row=>[esc(row.name),esc(row.rut),esc(row.role),badge(unionStates[row.state])]));
+   table(['Trabajador','RUT','Calidad','Estado'],data.workers.map(row=>[esc(row.display_name||row.name),esc(row.rut),esc(row.role),badge(unionStates[row.state])]));
   return;
  }
  const [unions,requests]=await Promise.all([api('unions/'),api('union/reviews/')]);
@@ -227,11 +227,11 @@ async function renderUnionAdmin(){
  screen.innerHTML=head('Sindicatos','Organizaciones con cuenta de representante, firma y activación administrativa.')+
  '<div class="actions section-actions">'+btn('Registrar sindicato','union-new')+link('Ir a Convenios por código','convenios.html')+'</div>'+
  workflow('Cómo habilitar un sindicato',unionWorkflow)+
- unions.map(u=>panel(u.name,`<p>${esc(u.identifier)} · ${esc(unionStates[u.state])} · ${textDate(u.starts_on)} a ${textDate(u.ends_on)}</p>`+
+ unions.map(u=>panel(u.name,`<p>${esc(u.display_identifier||u.identifier)} · ${esc(unionStates[u.state])} · ${textDate(u.starts_on)} a ${textDate(u.ends_on)}</p>`+
   unionDocument(u)+`<div class="actions union-nav">`+link('Ver trabajadores','sindicatos.html?union='+u.id)+link('Códigos QR de atención','qr_organizacion.html?organizacion='+u.agreement_id)+btn('Editar datos institucionales','union-edit',u.id)+btn('Asociar PDF','union-upload',u.id)+btn('Reemitir invitación del representante','union-invite',u.id)+
   (u.state==='active'?btn('Suspender sindicato','union-suspend',u.id):u.document?.signed_at?btn('Activar sindicato','union-activate',u.id):'')+'</div>')).join('')+
  '<div id="validaciones">'+panel('Vinculaciones y recuperaciones pendientes',table(['Organización','Trabajador','RUT','Acciones'],requests.map(r=>[
-  esc(r.organization),esc(r.name),esc(r.rut),(r.state==='pending'&&r.accepted_at?btn('Verificar y vincular','worker-review',r.id):r.state==='pending'?btn('Invitar al titular','worker-reissue',r.id):'')+
+  esc(r.organization),esc(r.display_name||r.name),esc(r.rut),(r.state==='pending'&&r.accepted_at?btn('Verificar y vincular','worker-review',r.id):r.state==='pending'?btn('Invitar al titular','worker-reissue',r.id):'')+
   (r.recovery_requested_at?btn('Preparar recuperación','worker-reset',r.id):'')])))+'</div>';
  if(params.get('vista')==='validaciones')screen.querySelector('#validaciones').scrollIntoView({block:'start'});
 }

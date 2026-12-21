@@ -35,7 +35,21 @@ def account_label(user, role=''):
     label = re.fullmatch(r'demo[ ·:–-]+(.+)', name, re.I)
     if label and label[1].casefold() in _INITIAL_ROLES:
         return _INITIAL_ROLES[label[1].casefold()]
-    return initial.PREVIOUS_CLIENTS.get(name, name)
+    if re.match(r'DEMO Personal de ', name, re.I):
+        return role or 'Personal'
+    return person_label(name)
+
+
+def person_label(name):
+    if name.casefold() == 'cliente de prueba':
+        return 'Cliente particular'
+    if name in initial.PREVIOUS_CLIENTS:
+        return initial.PREVIOUS_CLIENTS[name]
+    # Los nombres importados llevan un prefijo en mayúsculas. Conservar apellidos
+    # y nombres comerciales que solo se parecen a ese prefijo.
+    name = re.sub(r'^DEMO (?:ACADÉMICA · |· )?', '', name)
+    name = re.sub(r'^Demostraci[oó]n Ficticia\b', 'Consulta', name, flags=re.I)
+    return re.sub(r'(?<=\w) fictici[oa]\b', '', name, flags=re.I)
 
 
 def agreement_label(name):
@@ -50,8 +64,64 @@ def agreement_label(name):
             'convenio de prueba': initial.AGREEMENT, 'sindicato de prueba': 'Sindicato',
             'convenio comercial ficticio': initial.COMMERCIAL_AGREEMENT,
             'convenio qr doble': initial.QR_AGREEMENT,
-        }.get(match[1], name)
-    return name
+        }.get(match[1], _organization_name(name))
+    return _organization_name(name)
+
+
+def _organization_name(name):
+    name = re.sub(r'^demo[ ·:–-]+(?=sindicato\b|convenio\b)', '', name, flags=re.I)
+    name = re.sub(r'\b(convenio|sindicato) ficticio\b', r'\1', name, flags=re.I)
+    return re.sub(r'^Sindicato (?:de )?prueba\b', 'Sindicato', name, flags=re.I)
+
+
+def reference_label(model, field, value):
+    """Presentar las variantes importadas sin modificar documentos ni contactos."""
+    if field == 'name':
+        if model in ('Client', 'ClientRegistration', 'Inquiry', 'UnionMembership'):
+            return person_label(value)
+        if model in ('Inventory', 'Product'):
+            return re.sub(r'^(Armazón|Lentes?) (?:ficticios?|demo)\b', r'\1', value, flags=re.I)
+        if model in ('Brand', 'AgreementBenefit'):
+            value = value.removeprefix('DEMO · ')
+            if model == 'AgreementBenefit':
+                return re.sub(r' de prueba$', ' de referencia', value, flags=re.I)
+    if model == 'Agreement' and field == 'contact_name':
+        return re.sub(r'^Representante ficticio\b', 'Representante', value, flags=re.I)
+    if model in ('Quote', 'Order', 'Request') and field == 'notes':
+        return display_notes(value)
+    if model == 'Inquiry' and field == 'service' and value.casefold() == 'prueba académica':
+        return 'Consulta de atención'
+    if (model, field) in {('Inquiry', 'reason'), ('Union', 'institutional_details'),
+                          ('AgreementBenefit', 'description')}:
+        value = re.sub(r'\bPrueba acad[eé]mica\b', 'Consulta de referencia', value, flags=re.I)
+        value = re.sub(r' (?:fictici[oa]|acad[eé]mic[oa]) de prueba\b', ' de referencia', value, flags=re.I)
+        return re.sub(r' (?:fictici[oa]s?|acad[eé]mica)\b', ' de referencia', value, flags=re.I)
+    if model == 'PaymentReview' and field == 'observations':
+        if value == 'Comprobante académico recibido para revisión.':
+            return 'Comprobante recibido para revisión.'
+        if value == 'Revisión ficticia preparada para demostración académica.':
+            return 'Revisión registrada sin movimiento de fondos.'
+        return re.sub(r' (?:de prueba académica|fictici[oa]|académica)\b', ' de referencia', value, flags=re.I)
+    if model == 'StockMovement' and field == 'reason':
+        return movement_label(value)
+    return value
+
+
+def movement_label(value):
+    if value in ('Stock ficticio para demostración académica', 'Saldo inicial ficticio'):
+        return 'Saldo inicial de inventario'
+    if value == 'Salida ficticia por muestra':
+        return 'Salida de inventario'
+    return re.sub(r' fictici[oa](?: de prueba)?\b', ' de referencia', value, flags=re.I)
+
+
+def action_label(action):
+    if action in LEGACY_ACTIONS:
+        return LEGACY_ACTIONS[action]
+    if action.startswith('Inventario '):
+        prefix, delimiter, reason = action.rpartition(' · ')
+        return prefix + delimiter + movement_label(reason)
+    return action
 
 
 SECURITY_MODELS = {'DEMO Seguridad': 'Seguridad', 'DEMO Full Face': 'Clip Full Face'}
@@ -98,6 +168,8 @@ def display_notes(value):
     from .initial_texts import PAYMENT_NOTES
     if value == 'DEMO · Cotización de prueba académica, valor ficticio.':
         return 'Valor de referencia sin vigencia comercial.'
+    if re.fullmatch(r'Solicitud de catálogo #\d+\. [^.]+ académico [^.]+ cliente\.', value):
+        return value.replace(' académico ', ' ')
     if value.startswith('DEMO COMERCIAL · '):
         return PAYMENT_NOTES.get(value.removeprefix('DEMO COMERCIAL · '), value)
     return value

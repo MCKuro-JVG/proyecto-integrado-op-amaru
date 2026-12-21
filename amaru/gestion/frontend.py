@@ -45,7 +45,7 @@ def interface(request,page='index.html'):
     html=html.replace('</head>','<script src="/static/organization_qr.js?v=d096540c4a8f" defer></script></head>')
     html=html.replace('</head>','<script src="/static/commercial.js?v=8eba699b6633" defer></script></head>')
     html=html.replace('</head>','<script src="/static/password_visibility.js" defer></script></head>')
-    html=html.replace('</head>','<link rel="stylesheet" href="/static/attention.css?v=515c69e71a50">'+'<script src="/static/server.js?v=0d932939d8e8" defer></script></head>')
+    html=html.replace('</head>','<link rel="stylesheet" href="/static/attention.css?v=515c69e71a50">'+'<script src="/static/server.js?v=79350a9f9236" defer></script></head>')
     html=re.sub(r'(href|src)="((?:css|img|js)/)',r'\1="/static/interfaz/\2',html)
     html=re.sub(r'bootstrap\.js\?v=[a-z0-9]+', 'bootstrap.js?v=async1', html)
     if 'id="public-nav"' in html and not getattr(settings, 'ATTENTION_PUBLIC_ONLY', False):

@@ -101,7 +101,9 @@ def label(model, field, value, sku=None):
         return agreement_label(value)
     if model == 'Product' and field == 'description':
         return _labels().get((model, field, value, sku), value)
-    return _labels().get((model, field, value, None), value)
+    from .presentation import reference_label
+    shown = _labels().get((model, field, value, None), value)
+    return reference_label(model, field, shown)
 
 
 def field_label(obj, field, value):

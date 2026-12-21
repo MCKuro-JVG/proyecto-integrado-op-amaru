@@ -20,6 +20,7 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from .attention import check_submission_rate
+from .initial_rules import field_label
 from .models import AccessInvitation, Agreement, AgreementRepresentative, Client, ClientRegistration, Union, UnionDocument, UnionMembership
 from .session_context import current_context
 from .services import audit
@@ -74,9 +75,10 @@ def summary(union):
     document = union.documents.order_by('-version').first()
     return {
         'id': union.pk, 'agreement_id': agreement.pk, 'name': agreement.display_name, 'identifier': union.identifier,
+        'display_identifier': union.display_identifier,
         'state': union.state, 'available': agreement_open(union), 'starts_on': agreement.starts_on,
-        'ends_on': agreement.ends_on, 'contact_name': agreement.contact_name,
-        'contact_email': agreement.contact_email, 'institutional_details': union.institutional_details,
+        'ends_on': agreement.ends_on, 'contact_name': field_label(agreement, 'contact_name', agreement.contact_name),
+        'contact_email': agreement.contact_email, 'institutional_details': field_label(union, 'institutional_details', union.institutional_details),
         'allow_dependents': agreement.allow_dependents,
         'document': None if not document else {
             'id': document.pk, 'version': document.version, 'sha256': document.sha256,
@@ -177,7 +179,8 @@ def manage_organization(request, pk):
                 raise ValidationError('Asocia una versión nueva del convenio antes de modificar la vigencia aprobada.')
             agreement.starts_on, agreement.ends_on = start, end
             agreement.save(update_fields=['starts_on', 'ends_on'])
-        if 'institutional_details' in values:
+        if ('institutional_details' in values and
+                values['institutional_details'] != field_label(union, 'institutional_details', union.institutional_details)):
             union.institutional_details = values['institutional_details']
             union.save(update_fields=['institutional_details'])
         union.agreement = agreement
@@ -313,7 +316,8 @@ def sign_document(request):
 
 
 def worker_summary(row):
-    return {'id': row.pk, 'name': row.name, 'rut': row.rut, 'email': row.email,
+    return {'id': row.pk, 'name': row.name, 'display_name': field_label(row, 'name', row.name),
+            'rut': row.rut, 'email': row.email,
             'phone': row.phone, 'role': row.role, 'state': row.state, 'accepted_at': row.accepted_at,
             'recovery_requested_at': row.recovery_requested_at, 'created_at': row.created_at,
             'organization': row.union.agreement.display_name, 'origin': row.origin, 'origin_label': row.get_origin_display(),
