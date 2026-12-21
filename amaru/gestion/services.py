@@ -121,7 +121,7 @@ def _accept_receipt_atomic(order_id,user,accepted,signature,attempt,terms,expect
     dispatch_quote(quote, user)
     consume_locked(order, user, pickup_proof)
     config=SiteConfiguration.objects.first() or SiteConfiguration.objects.create()
-    receipt=Receipt.objects.create(order=order,method='Firma en pantalla' if content else 'Recibí Conforme',terms=terms if terms is not None else config.warranty_terms,observations=str(observations)[:2000],actor=user)
+    receipt=Receipt.objects.create(order=order,method='Firma en pantalla' if content else 'Recibí Conforme',terms=terms if terms is not None else config.display_terms,observations=str(observations)[:2000],actor=user)
     if content:
         receipt.signature.save(Path(attempt.signature_key).name,ContentFile(content))
         if receipt.signature.name!=attempt.signature_key:raise ValidationError('Colisión de archivo; reintente la entrega.')
@@ -129,7 +129,7 @@ def _accept_receipt_atomic(order_id,user,accepted,signature,attempt,terms,expect
     logo = settings.BASE_DIR.parent / 'frontend_amaru' / 'img' / 'logo-amaru-oficial.jpg'
     title = PDFImage(str(logo), width=142, height=142*488/948) if logo.is_file() else Paragraph('Ópticas Amaru', styles['Title'])
     story = [title, Paragraph('Comprobante de recepción conforme', styles['Heading2']), Spacer(1, 18)]
-    lines=[f'Orden: {order.folio}',f'Cliente: {order.client.name}',f'RUT: {order.client.rut}',f'Producto: {order.get_product_type_display()}',* [f'{k}: {v}' for k,v in order.characteristics_display],f'Fecha: {timezone.localtime(receipt.created_at).strftime("%d/%m/%Y %H:%M:%S")}',f'Método de aceptación: {receipt.method}']
+    lines=[f'Orden: {order.folio}',f'Cliente: {order.client.display_name}',f'RUT: {order.client.rut}',f'Producto: {order.get_product_type_display()}',* [f'{k}: {v}' for k,v in order.characteristics_display],f'Fecha: {timezone.localtime(receipt.created_at).strftime("%d/%m/%Y %H:%M:%S")}',f'Método de aceptación: {receipt.method}']
     for line in lines: story += [Paragraph(escape(line),styles['BodyText']),Spacer(1,8)]
     story += [Paragraph('Condiciones de garantía aceptadas',styles['Heading2']),Paragraph(escape(receipt.terms).replace('\n','<br/>'),styles['BodyText'])]
     story += [Spacer(1,10),Paragraph('Observaciones: '+escape(receipt.observations),styles['BodyText']),Spacer(1,10),Paragraph('Firma electrónica simple. No corresponde a firma electrónica avanzada.',styles['BodyText'])]

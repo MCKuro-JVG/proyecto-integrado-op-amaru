@@ -2,8 +2,31 @@ from django import forms
 from django.utils import timezone
 from .models import *
 from .presentation import SECURITY_MODELS
+from .initial_rules import field_label
 from .validators import normalize_rut,validate_document
-class ClientForm(forms.ModelForm):
+
+
+class DisplayForm(forms.ModelForm):
+    """Permite editar las fichas sin reescribir los datos que solo cambian de aspecto."""
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.original_labels = {}
+        for key, value in self.initial.items():
+            if key in self.fields and isinstance(value, str):
+                shown = field_label(self.instance, key, value)
+                if shown != value:
+                    self.original_labels[key] = value
+                    self.initial[key] = shown
+
+    def clean(self):
+        data = super().clean()
+        for key, value in self.original_labels.items():
+            if key in data and key not in self.changed_data:
+                data[key] = value
+        return data
+
+
+class ClientForm(DisplayForm):
     class Meta:
         model=Client
         fields=['rut','name','phone','email','category','agreement','consent']
@@ -76,7 +99,7 @@ class WarrantyForm(forms.ModelForm):
     class Meta:
         model=Warranty
         fields=['order','kind','reason','description']
-class InventoryForm(forms.ModelForm):
+class InventoryForm(DisplayForm):
     class Meta:
         model=Inventory
         fields=['name','category','quantity','notes']

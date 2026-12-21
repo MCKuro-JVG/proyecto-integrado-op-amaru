@@ -144,3 +144,72 @@ class PresentationTests(TestCase):
         self.assertNotContains(page, 'Receta DEMO cargada')
         event.refresh_from_db()
         self.assertEqual(event.action, 'Receta DEMO cargada')
+
+    def test_legacy_staff_and_representative_headers_without_data_update(self):
+        from .models import AgreementRepresentative
+
+        admin = User.objects.create_superuser('admin_demo', first_name='DEMO', last_name='Administrador')
+        self.client.force_login(admin)
+        self.assertEqual(self.client.get('/api/session/').json()['display_name'], 'Administrador')
+        for url in ('/admin/', '/admin/auth/user/'):
+            page = self.client.get(url)
+            self.assertContains(page, 'Administrador')
+            self.assertNotContains(page, 'DEMO Administrador')
+
+        user = User.objects.create_user('representante_demo')
+        agreement = Agreement.objects.create(name='DEMO · Convenio de prueba')
+        AgreementRepresentative.objects.create(agreement=agreement, user=user)
+        self.client.force_login(user)
+        payload = self.client.get('/api/session/').json()
+        expected = 'Convenio de atención óptica'
+        self.assertEqual(payload['username'], 'representante_demo')
+        self.assertEqual(payload['display_name'], 'Representante')
+        self.assertEqual(payload['organization_name'], expected)
+        self.assertEqual(self.client.get('/api/membership/queue/').json()['organization'], expected)
+        result = self.client.post('/api/membership/validate-code/', {'code': agreement.code})
+        self.assertEqual(result.json()['organization'], expected)
+        qr = self.client.get(f'/api/organization-qrs/{agreement.pk}/').json()
+        self.assertEqual(qr['name'], expected)
+        self.assertIn(str(agreement.worker_qr_token), qr['codes'][0]['image_url'])
+        self.assertIn(str(agreement.inquiry_qr_token), qr['codes'][1]['image_url'])
+        agreement.refresh_from_db()
+        self.assertEqual(agreement.name, 'DEMO · Convenio de prueba')
+
+    def test_catalog_preserves_old_values_on_unrelated_changes(self):
+        from .serializers import ProductSerializer
+
+        old = 'DEMO · Lentes particulares Niebla'
+        description = 'Producto ficticio para demostración académica. Sin venta comercial.'
+        product = Product.objects.create(sku='DEMO-PART-PAGO', name=old, category='armazon', description=description)
+        row = ProductSerializer(product).data
+        self.assertEqual(row['name'], 'Lentes particulares Niebla')
+        self.assertNotIn('académica', row['description'])
+        self.assertEqual(row['display_sku'], 'PART-PAGO')
+        patch = ProductSerializer(product, data={'name': row['name'], 'description': row['description'],
+                                                  'material': 'Acetato'}, partial=True)
+        patch.is_valid(raise_exception=True)
+        patch.save()
+        product.refresh_from_db()
+        self.assertEqual((product.name, product.description, product.material), (old, description, 'Acetato'))
+
+    def test_custom_names_and_terms_stay_visible(self):
+        from .presentation import account_label
+        user = User(username='representante_demo', first_name='Ana', last_name='Demóstenes')
+        self.assertEqual(account_label(user), 'Ana Demóstenes')
+        self.assertEqual(Agreement(name='Instituto INACAP').display_name, 'Instituto INACAP')
+        self.assertEqual(Agreement(name='Demo SpA').display_name, 'Demo SpA')
+        text = 'Prueba de lentes en la óptica.'
+        self.assertEqual(SiteConfiguration(warranty_terms=text).display_terms, text)
+
+    def test_admin_form_preserves_initial_bank_fields_when_editing_reservation(self):
+        from django.forms import modelform_factory
+        from .forms import DisplayForm
+
+        bank = TransferConfiguration.objects.create(pk=1, bank='Banco ficticio · SIN OPERACIÓN')
+        form = modelform_factory(TransferConfiguration, form=DisplayForm, fields=('bank', 'reserve_hours'))
+        self.assertEqual(form(instance=bank).initial['bank'], 'Banco no habilitado')
+        bound = form({'bank': 'Banco no habilitado', 'reserve_hours': 12}, instance=bank)
+        self.assertTrue(bound.is_valid(), bound.errors)
+        bound.save()
+        bank.refresh_from_db()
+        self.assertEqual((bank.bank, bank.reserve_hours), ('Banco ficticio · SIN OPERACIÓN', 12))

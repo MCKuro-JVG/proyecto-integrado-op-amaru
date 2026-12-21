@@ -11,6 +11,7 @@ from rest_framework.exceptions import ValidationError
 
 from .models import Inventory, Product, ProductVariant, StockMovement, StockReservation, TransferConfiguration
 from .services import audit
+from .initial_rules import label as display_label
 
 
 def active_reservations(rows=None):
@@ -94,7 +95,8 @@ def quote_requirements(quote, *, for_payment=False):
             if not (line.product.active and variant.active):
                 disabled.add(variant.stock.pk)
         elif for_payment or line.product.stock_variants.exists():
-            raise ValidationError(f'{line.product_name or line.product.name}: la variante no tiene existencias registradas.')
+            name = display_label('Product', 'name', line.product_name or line.product.name)
+            raise ValidationError(f'{name}: la variante no tiene existencias registradas.')
     return requirements, disabled
 
 
@@ -126,10 +128,10 @@ def reserve_quote(quote, user, *, paid=False, for_payment=False):
         own_quantity = current.quantity if valid else 0
         blocked = pk in disabled or (for_payment and item.variant.product_id in bad_products)
         if held > item.quantity or (blocked and quantity > own_quantity):
-            raise ValidationError(shortage(item.name, 0))
+            raise ValidationError(shortage(item.display_name, 0))
         available = item.quantity - held + own_quantity
         if quantity > available:
-            raise ValidationError(shortage(item.name, max(0, available)))
+            raise ValidationError(shortage(item.display_name, max(0, available)))
         StockReservation.objects.update_or_create(quote=quote, inventory=item,
             defaults={'quantity': quantity, 'state': 'active', 'expires_at': expiry})
         audit(user, 'Reserva de existencias confirmada', item)

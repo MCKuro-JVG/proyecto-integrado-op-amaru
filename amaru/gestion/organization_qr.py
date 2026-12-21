@@ -23,6 +23,7 @@ from rest_framework.response import Response
 
 from .attention import check_submission_rate, public_configuration
 from .date_filters import filter_created_dates
+from .initial_rules import field_label
 from .models import Agreement, AgreementRepresentative, Client, Inquiry, Union, UnionMembership
 from .registration import PRIVACY_VERSION, RegistrationInput
 from .services import audit, receive_inquiry
@@ -87,7 +88,7 @@ def qr_links(request, agreement):
         Q(starts_on__isnull=True) | Q(starts_on__lte=today),
         Q(ends_on__isnull=True) | Q(ends_on__gte=today))
     staff = request.user.has_perm('gestion.change_agreement') and request.user.has_perm('gestion.view_inquiry')
-    return {'id': agreement.pk, 'name': agreement.name, 'type': 'sindicato' if agreement.has_managed_union else 'convenio',
+    return {'id': agreement.pk, 'name': agreement.display_name, 'type': 'sindicato' if agreement.has_managed_union else 'convenio',
             'available': agreement.available, 'can_manage': can_manage(request.user, agreement),
             'starts_on': agreement.starts_on, 'ends_on': agreement.ends_on,
             'code': agreement.code if request.user.has_perm('gestion.view_agreement') else None,
@@ -152,11 +153,11 @@ def metadata(agreement, purpose, token):
     today = timezone.localdate()
     benefits = agreement.benefits.filter(active=True, public_visible=True).filter(
         Q(starts_on__isnull=True) | Q(starts_on__lte=today)).filter(Q(ends_on__isnull=True) | Q(ends_on__gte=today))[:50]
-    return {'organization': agreement.name, 'organization_type': 'sindicato' if agreement.has_managed_union else 'convenio',
+    return {'organization': agreement.display_name, 'organization_type': 'sindicato' if agreement.has_managed_union else 'convenio',
         'title': PURPOSES[purpose], 'allow_dependents': agreement.allow_dependents, 'privacy_version': PRIVACY_VERSION,
         'challenge': signing.dumps({'issued': time.time(), 'nonce': secrets.token_urlsafe(16),
             'qr': str(token), 'purpose': purpose}, salt=SALT),
-        'benefits': [{'name': b.name, 'description': b.description, 'conditions': b.conditions, 'kind': b.kind,
+        'benefits': [{'name': field_label(b, 'name', b.name), 'description': field_label(b, 'description', b.description), 'conditions': field_label(b, 'conditions', b.conditions), 'kind': b.kind,
             'type': b.get_kind_display(), 'value': str(b.value) if b.value is not None else None} for b in benefits] if purpose == 'inquiry' else []}
 
 
@@ -224,13 +225,13 @@ def public(request, purpose, token):
     if row.kind == 'agenda':
         detail = ('¡Tu atención ha sido agendada correctamente!' if row.status == AppointmentStatus.CONFIRMED
                   else 'Esta atención ya está registrada. Revisa su estado.')
-        return private({'reference': row.token, 'created': created, 'organization': agreement.name,
+        return private({'reference': row.token, 'created': created, 'organization': agreement.display_name,
             'classification': 'atencion_agendada', 'detail': detail,
             'appointment': appointment_confirmation(row)}, 201 if created else 200)
     detail = ('Registro de trabajador recibido y asociado a tu organización. La pertenencia y el acceso quedan pendientes de validación. '
               'No se creó una cuenta ni se enviaron correos. La óptica coordinará el acceso individual.' if purpose == 'worker'
               else 'Consulta recibida y asociada a tu organización.')
-    return private({'reference': row.token, 'created': created, 'organization': agreement.name,
+    return private({'reference': row.token, 'created': created, 'organization': agreement.display_name,
         'classification': ('trabajador_sindicato' if agreement.has_managed_union else 'trabajador_convenio') if purpose == 'worker' else 'consulta_organizacion',
         'detail': detail}, 201 if created else 200)
 
@@ -357,7 +358,7 @@ def registrations(request, pk):
             active=Count('pk', filter=Q(verification_state='aprobada')),
             inactive=Count('pk', filter=Q(verification_state__in=('inactiva', 'rechazada'))))
         page = pagination.paginate_queryset(filter_workers(rows, request), request)
-        selected = [{'id': row.pk, 'name': row.name, 'rut': row.registration_rut, 'email': row.email, 'phone': row.phone,
+        selected = [{'id': row.pk, 'name': field_label(row, 'name', row.name), 'rut': row.registration_rut, 'email': field_label(row, 'email', row.email), 'phone': row.phone,
             'role': row.agreement_role, 'state': row.verification_state, 'created_at': row.created_at,
             'origin': row.origin, 'origin_label': row.get_origin_display(),
             'account_state': 'Activa' if row.client and row.client.active and row.client.user and row.client.user.is_active
@@ -365,7 +366,7 @@ def registrations(request, pk):
             'client': row.client_id if request.user.has_perm('gestion.view_client') else None} for row in page]
     response = pagination.get_paginated_response(selected)
     response.data['counts'] = counts
-    response.data['organization'] = agreement.name
+    response.data['organization'] = agreement.display_name
     response['Cache-Control'] = 'private, no-store'
     return response
 

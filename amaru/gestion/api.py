@@ -7,6 +7,7 @@ from django.utils import timezone
 from pathlib import Path
 from django.conf import settings
 from django.contrib import admin
+from .presentation import account_label
 from django.contrib.auth import authenticate, login, logout
 from django.core import signing
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -327,9 +328,9 @@ class Orders(viewsets.ReadOnlyModelViewSet):
         if not request.user.has_perm('gestion.add_receipt') and obj.client.user_id!=request.user.pk:
             raise PermissionDenied()
         config=SiteConfiguration.objects.first()
-        terms=config.warranty_terms if config else SiteConfiguration._meta.get_field('warranty_terms').get_default()
+        terms=config.display_terms if config else SiteConfiguration._meta.get_field('warranty_terms').get_default()
         from .pickup import requires_pickup
-        payload={'pickup_required': requires_pickup(obj), 'order':obj.pk,'terms':terms,'client':obj.client.name,'rut':obj.client.rut,
+        payload={'pickup_required': requires_pickup(obj), 'order':obj.pk,'terms':terms,'client':obj.client.display_name,'rut':obj.client.rut,
                  'product':obj.characteristics,'status':obj.status,'updated':obj.updated_at.isoformat()}
         # Sello del servidor: evita confirmar condiciones distintas de las revisadas.
         return Response({**payload,'review_token':signing.dumps(payload,salt='delivery-review')})
@@ -701,16 +702,16 @@ def client_agreement(request, pk):
     from .unions import membership_for
     membership = membership_for(client)
     if request.method == 'GET' and membership:
-        return Response({'agreement': membership.union.agreement.name, 'available': True,
+        return Response({'agreement': membership.union.agreement.display_name, 'available': True,
                          'verified': True, 'role': membership.role, 'pending': False})
     pending = client.union_memberships.select_related('union__agreement').order_by('-changed_at').first()
     if request.method == 'GET' and pending:
-        return Response({'agreement': pending.union.agreement.name, 'available': pending.union.agreement.available,
+        return Response({'agreement': pending.union.agreement.display_name, 'available': pending.union.agreement.available,
                          'verified': False, 'role': pending.role, 'pending': pending.state == 'pending'})
     latest = client.inquiries.filter(agreement_id=client.agreement_id).exclude(
         verification_state='').order_by('-created_at', '-pk').first() if client.agreement_id else None
     from .membership import verified_agreement
-    return Response({'agreement': client.agreement.name if client.agreement else None,
+    return Response({'agreement': client.agreement.display_name if client.agreement else None,
         'available': client.agreement.available if client.agreement else False,
         'verified': bool(verified_agreement(client)), 'role': latest.agreement_role if latest else None,
         'pending': client.inquiries.filter(verification_state='pendiente').exists()})
@@ -764,11 +765,11 @@ def session_payload(request):
         role = 'Trabajador asociado' if agreement else 'Cliente'
     organization = representative.agreement if representative else agreement
     return {'union': bool(union), 'mining': bool(membership), 'representative': bool(representative), 'authenticated':user.is_authenticated,'django_admin': django_admin,'username':user.get_username() if user.is_authenticated else None,
-        'staff': bool(staff), 'display_name': (client.name if client and client.active else user.get_full_name() or user.get_username()) if user.is_authenticated else '',
+        'staff': bool(staff), 'display_name': client.display_name if client and client.active else account_label(user, role),
         'client_active': bool(client and client.active), 'has_benefits': bool(agreement),
         'academic_checkout_without_prescription': settings.ACADEMIC_CHECKOUT_WITHOUT_PRESCRIPTION,
         'client_id':client.pk if client and client.active else None,'permissions':sorted(user.get_all_permissions()) if user.is_authenticated else [],
-        'role_label': role, 'organization_name': organization.name if organization else '',
+        'role_label': role, 'organization_name': organization.display_name if organization else '',
         'context': current_context(request), 'csrf':get_token(request),
         'storage':'r2' if settings.R2_ENABLED else 'local-private'}
 
@@ -817,4 +818,4 @@ def configuration(request):
         with transaction.atomic():
             obj=obj or SiteConfiguration()
             obj.warranty_terms=terms;obj.save(update_fields=['warranty_terms'] if obj.pk else None);audit(request.user,'Condiciones de garantía actualizadas',obj)
-    return Response({'warranty_terms':obj.warranty_terms if obj else SiteConfiguration._meta.get_field('warranty_terms').get_default()})
+    return Response({'warranty_terms':obj.display_terms if obj else SiteConfiguration._meta.get_field('warranty_terms').get_default()})

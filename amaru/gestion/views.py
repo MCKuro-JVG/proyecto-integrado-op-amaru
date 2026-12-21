@@ -13,6 +13,7 @@ from django.core.cache import cache
 from django.views.decorators.http import require_POST
 import qrcode
 from rest_framework.exceptions import ValidationError as APIValidationError
+from .presentation import account_label
 from .stock import with_availability
 from .models import *
 from .forms import *
@@ -100,7 +101,7 @@ def detail(request,module,pk):
     if not request.user.has_perm(f'gestion.view_{model._meta.model_name}'):
         if model not in (Client,Prescription,Quote,Order,Request,Warranty,Receipt):raise PermissionDenied
         own(request,obj if model==Client else obj.order.client if model==Receipt else obj.client)
-    context={'obj':obj,'module':module,'title':title,'history':Audit.objects.filter(model=model._meta.model_name,record_id=pk)}
+    context={'obj':obj,'actor_label':account_label(getattr(obj,'actor',None)),'module':module,'title':title,'history':Audit.objects.filter(model=model._meta.model_name,record_id=pk)}
     if model==Client:
         context.update(recipes=obj.prescriptions.all(),quotes=Quote.objects.filter(client=obj),orders=Order.objects.filter(client=obj),warranties=Warranty.objects.filter(order__client=obj),receipts=Receipt.objects.filter(order__client=obj),requests=Request.objects.filter(client=obj))
     if model == Quote:
@@ -222,7 +223,7 @@ def receipt(request,pk):
     if request.user.has_perm('gestion.view_client') and not request.user.has_perm('gestion.add_receipt'):raise PermissionDenied
     existing=Receipt.objects.filter(order=order).first()
     if existing:return redirect('detail',module='recepciones',pk=existing.pk)
-    terms=(SiteConfiguration.objects.first() or SiteConfiguration.objects.create()).warranty_terms
+    terms=(SiteConfiguration.objects.first() or SiteConfiguration.objects.create()).display_terms
     if request.method=='POST':
         try:
             rec=accept_receipt(pk,request.user,request.POST.get('accepted')=='on',request.POST.get('signature',''))
@@ -254,4 +255,4 @@ def exam(request,pk):
     if request.method=='POST':
         obj=Request.objects.create(client=client,product_type='particular',category=client.category,agreement=client.agreement,exam_requested=True,notes='Solicitud de nueva receta / examen',actor=request.user)
         audit(request.user,'Solicitud de examen',obj);return redirect('detail',module='solicitudes',pk=obj.pk)
-    return render(request,'confirm.html',{'title':'Solicitar nueva receta / examen','text':f'Confirmar solicitud para {client.name}.'})
+    return render(request,'confirm.html',{'title':'Solicitar nueva receta / examen','text':f'Confirmar solicitud para {client.display_name}.'})

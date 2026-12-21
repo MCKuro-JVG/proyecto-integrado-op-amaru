@@ -9,7 +9,7 @@
 </a></div>
 {% endblock %}
 
-{% block welcome-msg %}Hola, <strong>{% firstof user.get_full_name user.get_username %}</strong>.{% endblock %}
+{% block welcome-msg %}Hola, <strong>{{ account_label }}</strong>.{% endblock %}
 {% block userlinks %}
   {% if site_url %}<a href="{{ site_url }}">Volver a la aplicación</a> / {% endif %}
   <a href="{% url 'admin:password_change' %}">Cambiar contraseña</a> /

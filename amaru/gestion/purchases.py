@@ -15,6 +15,7 @@ from rest_framework.decorators import throttle_classes
 from .catalog_requests import own_client
 from .membership import verified_agreement
 from . import stock
+from .initial_rules import label as display_label
 from .models import Client, Inquiry, Inventory, Prescription, Product, PurchaseLine, Quote, QuoteLine
 from .services import DIRECT_PURCHASE_SERVICE, audit
 
@@ -94,8 +95,8 @@ def checkout(request):
     client = own_client(request.user)
     if request.method == 'GET':
         agreement = verified_agreement(client)
-        return Response({'name': client.name, 'email': client.email, 'phone': client.phone,
-                         'agreement': agreement.name if agreement else None})
+        return Response({'name': client.display_name, 'email': client.display_email, 'phone': client.phone,
+                         'agreement': agreement.display_name if agreement else None})
     form = CheckoutInput(data=request.data)
     form.is_valid(raise_exception=True)
     values = form.validated_data
@@ -169,7 +170,7 @@ def register(client, user, values, *, payment=False):
 
 
 def selection_label(product, variant):
-    return f'{product.name} · {variant}' if variant else product.name
+    return f'{product.display_name} · {variant}' if variant else product.display_name
 
 
 def check_cart(selections, client):
@@ -231,6 +232,10 @@ def preview(request):
     if result['pending']:
         return Response({**result, 'can_pay': False})
     original, final, snapshot, options = calculate(client, lines, include_options=True)
+    for benefit in [snapshot, *options]:
+        for field in ('name', 'conditions'):
+            if field in benefit:
+                benefit[field] = display_label('AgreementBenefit', field, benefit[field])
     return Response({**result, 'original': str(original), 'amount': str(final), 'discount': str(original - final),
                      'can_pay': final > 0 and not (blockers or review), 'benefit': snapshot, 'benefits': options})
 
@@ -252,9 +257,12 @@ def detail(request, pk):
     row = get_object_or_404(rows, pk=pk)
     from .models import TransferPayment
     payment = TransferPayment.objects.filter(quote_id=row.purchase_quote_id).first() if row.purchase_quote_id else None
+    items = list(row.purchase_lines.values('id', 'product_id', 'product_name', 'variant', 'quantity', 'unit_price', 'characteristics'))
+    for item in items:
+        item['product_name'] = display_label('Product', 'name', item['product_name'])
     return Response({'id': row.pk, 'reference': row.token, 'payment': payment.pk if payment else None, 'mode': row.purchase_mode, 'state': row.status, 'prescription': row.prescription_id,
-        'agreement': row.agreement.name if row.agreement else None, 'quote': row.purchase_quote_id,
-        'items': list(row.purchase_lines.values('id','product_id','product_name','variant','quantity','unit_price','characteristics'))})
+        'agreement': row.agreement.display_name if row.agreement else None, 'quote': row.purchase_quote_id,
+        'items': items})
 
 
 class QuoteInput(serializers.Serializer):

@@ -177,7 +177,7 @@ async function renderUnion(){
  const u=data.union;
  const selected=unionMenu.find(([key])=>key===params.get('vista'))?.[0]||'resumen';
  const nav=unionMenu.map(([key,label])=>`<a class="button soft" ${key===selected?'aria-current="page"':''} href="sindicato.html?vista=${key}">${label}</a>`).join('');
- screen.innerHTML=head('Panel del Sindicato',u.name)+link('Códigos QR de atención','qr_organizacion.html?organizacion='+u.agreement_id)+link('Beneficios institucionales','mis_beneficios.html')+`<nav class="actions union-nav" aria-label="Panel del Sindicato">${nav}</nav>`;
+ screen.innerHTML=head('Panel del Sindicato',u.name)+'<div class="actions union-nav">'+link('Códigos QR de atención','qr_organizacion.html?organizacion='+u.agreement_id)+link('Beneficios institucionales','mis_beneficios.html')+'</div>'+`<nav class="actions union-nav" aria-label="Panel del Sindicato">${nav}</nav>`;
  let content;
  if(selected==='convenio'){
   content=panel('Mi convenio',`<p>${esc(u.identifier)} · ${esc(unionStates[u.state])}</p>
@@ -364,8 +364,7 @@ function productSummary(fields){
  }).join(' · ');
 }
 function productTitle(product){
- const name=product?.name||'Producto no disponible';
- return product?.sku?.startsWith('DEMO-')?name.replace(/^DEMO\s*·\s*/u,''):name;
+ return product?.name||'Producto no disponible';
 }
 function stockLabel(product){return {available:'Disponible',out:'Agotado'}[product.availability]||'Consultar en la óptica';}
 async function renderStorefront(){
@@ -573,7 +572,9 @@ async function renderManualWorker(){
 async function renderRepresentative(){
  if(!session.representative){screen.innerHTML=head('Acceso de representantes')+note('Esta cuenta no está autorizada para revisar un convenio.');return;}
  const data=await api('membership/queue/');
- screen.innerHTML=head('Validación de pertenencia',data.organization)+link('Trabajadores registrados','qr_organizacion.html?organizacion='+data.organization_id+'&vista=trabajadores#organization-workers')+link('Códigos QR de atención','qr_organizacion.html?organizacion='+data.organization_id)+panel('Solicitudes de tu organización',table(
+ screen.innerHTML=head('Validación de pertenencia',data.organization)+
+  '<div class="actions union-nav">'+link('Trabajadores registrados','qr_organizacion.html?organizacion='+data.organization_id+'&vista=trabajadores#organization-workers')+link('Códigos QR de atención','qr_organizacion.html?organizacion='+data.organization_id)+'</div>'+
+  panel('Solicitudes de tu organización',table(
   ['Nombre','RUT','Calidad','Estado','Acción'],data.requests.map(r=>[esc(r.name),esc(r.rut),esc(r.role),badge(r.state),r.state==='pendiente'?btn('Revisar','representative-review',r.id):''])));
 }
 function readCart(){
@@ -1561,6 +1562,7 @@ function updateCartCount(){
 }
 
 function accountRoleName(){
+ if(session.organization_name&&session.role_label===session.display_name)return session.organization_name;
  return session.organization_name?session.role_label+' · '+session.organization_name:session.role_label;
 }
 
