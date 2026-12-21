@@ -12,7 +12,7 @@ class PublicBoundaryMiddleware:
         allowed=(request.method in ('GET','HEAD') and (path in ['/healthz/','/', '/app/', '/app/index.html','/app/catalogo.html','/app/producto.html','/app/carrito.html','/app/portal_convenios.html','/app/formulario_remoto.html','/api/agenda/','/api/session/','/api/products/','/favicon.ico'] or path.startswith('/static/') or re.fullmatch(r'/api/products/[0-9]+/(?:image/)?',path)))
         allowed=allowed or (request.method in ('GET','HEAD') and path=='/api/session-context/')
         allowed=allowed or (request.method=='POST' and path in ('/api/inquiries/','/api/public-attention/','/api/membership/status/'))
-        if not allowed: return HttpResponse('Ruta no disponible en la demostración pública.',status=404,content_type='text/plain')
+        if not allowed: return HttpResponse('Esta página no está disponible en el portal público.',status=404,content_type='text/plain')
         if getattr(settings,'ATTENTION_PUBLIC_ONLY',False) and not request.is_secure():
             return HttpResponse('HTTPS requerido.',status=400)
         response=self.get_response(request)

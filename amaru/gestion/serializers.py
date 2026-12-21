@@ -4,9 +4,34 @@ from django.core.exceptions import ValidationError as ModelValidationError
 from rest_framework import serializers
 from .models import *
 from .validators import normalize_rut
+from .initial_rules import field_label, label
 
 
-class ClientSerializer(serializers.ModelSerializer):
+class DisplaySerializer(serializers.ModelSerializer):
+    related_labels = {
+        'brand_name': 'Brand', 'model_name': 'ProductModel', 'supplier_name': 'Supplier',
+        'category_name': 'StockCategory', 'stock_category_name': 'StockCategory', 'product_name': 'Product',
+    }
+
+    def to_representation(self, obj):
+        data = super().to_representation(obj)
+        for key, value in data.items():
+            related = self.related_labels.get(key)
+            data[key] = label(related, 'name', value) if related else field_label(obj, key, value)
+        return data
+
+    def update(self, instance, validated_data):
+        # Guardar otro campo no debe reemplazar el texto original por su rótulo.
+        for key, value in list(validated_data.items()):
+            if isinstance(value, str):
+                original = getattr(instance, key, None)
+                if value != original and value == field_label(instance, key, original):
+                    validated_data[key] = original
+        return super().update(instance, validated_data)
+
+
+class ClientSerializer(DisplaySerializer):
+
     class Meta:
         model=Client
         fields=['id','rut','name','phone','email','category','agreement','consent','active','created_at','updated_at']
@@ -42,7 +67,7 @@ class PrescriptionSerializer(serializers.ModelSerializer):
         return value
 
 
-class ProductSerializer(serializers.ModelSerializer):
+class ProductSerializer(DisplaySerializer):
     stock_category_name=serializers.CharField(source='stock_category.name',read_only=True,allow_null=True)
     brand_name = serializers.CharField(source='brand.name', read_only=True, default='')
     model_name = serializers.CharField(source='model.name', read_only=True, default='')
@@ -50,7 +75,7 @@ class ProductSerializer(serializers.ModelSerializer):
     image=serializers.ImageField(write_only=True,required=False)
     class Meta:
         model=Product
-        fields=['id','sku','name','category','description','lens_type','variants','crystal','treatments','color','reference_price','direct_checkout','requires_prescription','image','image_url','active','mining_only','brand','brand_name','model','model_name','stock_category','stock_category_name','material']
+        fields=['id','sku','display_sku','name','category','description','lens_type','variants','crystal','treatments','color','reference_price','direct_checkout','requires_prescription','image','image_url','active','mining_only','brand','brand_name','model','model_name','stock_category','stock_category_name','material']
 
     def to_representation(self, product):
         data = super().to_representation(product)
@@ -72,7 +97,7 @@ class ProductSerializer(serializers.ModelSerializer):
             _, amount, benefit = calculate(None, [{'product': product, 'price': product.reference_price,
                 'quantity': 1}], available=self.context.get('catalog_benefits', ()), unit_preview=True)
             data['catalog_price'] = str(amount)
-            data['catalog_benefit'] = benefit.get('name')
+            data['catalog_benefit'] = label('AgreementBenefit', 'name', benefit.get('name'))
         return data
     def validate(self, data):
         if self.instance and data.get('sku', self.instance.sku) != self.instance.sku:
@@ -131,9 +156,9 @@ class ProductSerializer(serializers.ModelSerializer):
 
 class QuoteSerializer(serializers.ModelSerializer):
     folio=serializers.CharField(read_only=True)
-    client_name = serializers.CharField(source='client.name', read_only=True)
+    client_name = serializers.CharField(source='client.display_name', read_only=True)
     client_rut = serializers.CharField(source='client.rut', read_only=True)
-    agreement_name = serializers.CharField(source='agreement.name', read_only=True, allow_null=True)
+    agreement_name = serializers.CharField(source='agreement.display_name', read_only=True, allow_null=True)
     converted = serializers.BooleanField(read_only=True, default=False)
     confirmed_at = serializers.DateTimeField(read_only=True)
     benefit_snapshot = serializers.JSONField(read_only=True)
@@ -141,10 +166,10 @@ class QuoteSerializer(serializers.ModelSerializer):
     lines=serializers.SerializerMethodField()
     class Meta:
         model=Quote
-        fields=['id','folio','client','prescription','product_type','category','agreement','characteristics','amount','approved','notes','created_at','updated_at','lines','client_name','client_rut','agreement_name','converted','confirmed_at','benefit_snapshot','original_amount']
+        fields=['id','folio','client','prescription','product_type','category','agreement','characteristics','amount','approved','notes','notes_display','created_at','updated_at','lines','client_name','client_rut','agreement_name','converted','confirmed_at','benefit_snapshot','original_amount']
         read_only_fields=['created_at','updated_at']
     def get_lines(self,obj):
-        return [{'product':l.product_id,'name':l.product_name or l.product.name,'variant':l.variant,'quantity':l.quantity,'unit_price':str(l.unit_price)} for l in obj.lines.all()]
+        return [{'product':l.product_id,'name':label('Product', 'name', l.product_name or l.product.name),'variant':l.variant,'quantity':l.quantity,'unit_price':str(l.unit_price)} for l in obj.lines.all()]
     def validate(self,data):
         if self.instance and self.instance.confirmed_at:
             raise serializers.ValidationError('La cotización ya tiene un monto confirmado para pago. Conserva su historial.')
@@ -182,7 +207,7 @@ class QuoteSerializer(serializers.ModelSerializer):
 
 class OrderSerializer(serializers.ModelSerializer):
     folio=serializers.CharField(read_only=True)
-    client_name=serializers.CharField(source='client.name',read_only=True)
+    client_name=serializers.CharField(source='client.display_name',read_only=True)
     class Meta:
         model=Order
         fields=['id','folio','client','client_name','prescription','quote','product_type','characteristics','status','created_at','updated_at']
@@ -204,7 +229,7 @@ class WarrantySerializer(serializers.ModelSerializer):
         return data
 
 
-class InquirySerializer(serializers.ModelSerializer):
+class InquirySerializer(DisplaySerializer):
     public_reference = serializers.CharField(read_only=True)
     appointment_mode_label = serializers.CharField(source='get_appointment_mode_display', read_only=True)
     rut = serializers.SerializerMethodField()
@@ -216,7 +241,7 @@ class InquirySerializer(serializers.ModelSerializer):
     origin_label = serializers.CharField(source='get_origin_display', read_only=True)
     managed_union = serializers.BooleanField(source='agreement.has_managed_union', read_only=True, default=False)
     agreement_code = serializers.CharField(required=False, allow_blank=True, max_length=24, write_only=True)
-    agreement_name = serializers.CharField(source='agreement.name', read_only=True, allow_null=True)
+    agreement_name = serializers.CharField(source='agreement.display_name', read_only=True, allow_null=True)
     website=serializers.CharField(required=False,allow_blank=True,write_only=True,max_length=200)
     class Meta:
         model=Inquiry
@@ -261,7 +286,7 @@ class InquirySerializer(serializers.ModelSerializer):
 
 class ReceiptSerializer(serializers.ModelSerializer):
     order_folio=serializers.CharField(source='order.folio',read_only=True)
-    client_name=serializers.CharField(source='order.client.name',read_only=True)
+    client_name=serializers.CharField(source='order.client.display_name',read_only=True)
     class Meta:
         model=Receipt
         fields=['id','order','order_folio','client_name','method','terms','observations','sha256','created_at']
@@ -273,13 +298,13 @@ class AuditSerializer(serializers.ModelSerializer):
         fields=['id','actor','action','model','record_id','at']
 
 
-class InventorySerializer(serializers.ModelSerializer):
+class InventorySerializer(DisplaySerializer):
     class Meta:
         model=Inventory
         fields=['id','name','category','quantity','notes']
 
 
-class AgreementSerializer(serializers.ModelSerializer):
+class AgreementSerializer(DisplaySerializer):
     managed_union = serializers.BooleanField(read_only=True, source='has_managed_union')
     code = serializers.SerializerMethodField()
 

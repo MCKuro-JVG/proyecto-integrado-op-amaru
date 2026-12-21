@@ -9,6 +9,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from gestion.models import Agreement, AgreementBenefit, AgreementRepresentative, Union
 from gestion.services import audit
+from gestion.initial_texts import QR_AGREEMENT, QR_BENEFIT, QR_DESCRIPTION, QR_TERMS
 
 
 class Command(BaseCommand):
@@ -31,15 +32,15 @@ class Command(BaseCommand):
         credentials = options['credentials_file'].resolve()
         values = json.loads(credentials.read_text(encoding='utf-8')) if credentials.exists() else {}
         with transaction.atomic():
-            traditional, _ = Agreement.objects.get_or_create(name='DEMO ACADÉMICA · Convenio QR doble', defaults={'allow_dependents': True})
+            traditional, _ = Agreement.objects.get_or_create(name=QR_AGREEMENT, defaults={'allow_dependents': True})
             for agreement in (traditional, union.agreement):
-                AgreementBenefit.objects.get_or_create(agreement=agreement, name='DEMO · Orientación de atención QR',
+                AgreementBenefit.objects.get_or_create(agreement=agreement, name=QR_BENEFIT,
                     defaults={'kind': 'evaluation', 'active': True, 'public_visible': True,
-                        'description': 'Información ficticia para comprobar el portal de consultas.',
-                        'conditions': 'Ejemplo académico sin beneficios comerciales reales. La pertenencia requiere validación.'})
+                        'description': QR_DESCRIPTION,
+                        'conditions': QR_TERMS})
             username = 'representante_qr_demo'
             representative, created = User.objects.get_or_create(username=username,
-                defaults={'email': username+'@example.invalid', 'first_name': 'Representante ficticio QR'})
+                defaults={'email': username+'@example.invalid', 'first_name': 'Representante del convenio'})
             if representative.is_staff or representative.is_superuser or representative.get_all_permissions():
                 raise CommandError('La cuenta de demostración tiene permisos incompatibles.')
             previous = AgreementRepresentative.objects.filter(user=representative).first()
@@ -50,7 +51,7 @@ class Command(BaseCommand):
                 representative.set_password(password)
                 representative.save(update_fields=['password'])
                 values[username] = password
-                audit(None, 'Cuenta académica ficticia de representante QR preparada', representative)
+                audit(None, 'Cuenta de representante preparada', representative)
             representative.groups.add(Group.objects.get_or_create(name='Sindicato')[0])
             AgreementRepresentative.objects.get_or_create(user=representative, defaults={'agreement': union.agreement})
         credentials.parent.mkdir(parents=True, exist_ok=True)

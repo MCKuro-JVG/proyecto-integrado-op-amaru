@@ -26,7 +26,7 @@ from .services import audit
 from .validators import normalize_rut, validate_document
 
 ADMIN_PERMISSION = 'gestion.change_union'
-ACCEPTANCE = 'Acepto expresamente esta versión del convenio en la demostración académica.'
+ACCEPTANCE = 'Acepto esta versión del convenio para su revisión. La activación queda pendiente de la administración.'
 
 
 def private(data, status=200):
@@ -73,7 +73,7 @@ def summary(union):
     agreement = union.agreement
     document = union.documents.order_by('-version').first()
     return {
-        'id': union.pk, 'agreement_id': agreement.pk, 'name': agreement.name, 'identifier': union.identifier,
+        'id': union.pk, 'agreement_id': agreement.pk, 'name': agreement.display_name, 'identifier': union.identifier,
         'state': union.state, 'available': agreement_open(union), 'starts_on': agreement.starts_on,
         'ends_on': agreement.ends_on, 'contact_name': agreement.contact_name,
         'contact_email': agreement.contact_email, 'institutional_details': union.institutional_details,
@@ -308,7 +308,7 @@ def sign_document(request):
     document.organization_name = union.agreement.name
     document.acceptance = ACCEPTANCE
     document.save(update_fields=['signed_by', 'signed_at', 'signer_name', 'organization_name', 'acceptance'])
-    audit(request.user, 'Aceptación electrónica simple del convenio académico', document)
+    audit(request.user, 'Aceptación electrónica simple del convenio', document)
     return private(summary(union))
 
 
@@ -316,7 +316,7 @@ def worker_summary(row):
     return {'id': row.pk, 'name': row.name, 'rut': row.rut, 'email': row.email,
             'phone': row.phone, 'role': row.role, 'state': row.state, 'accepted_at': row.accepted_at,
             'recovery_requested_at': row.recovery_requested_at, 'created_at': row.created_at,
-            'organization': row.union.agreement.name, 'origin': row.origin, 'origin_label': row.get_origin_display(),
+            'organization': row.union.agreement.display_name, 'origin': row.origin, 'origin_label': row.get_origin_display(),
             'account_state': 'Activa' if row.client_id and row.client.user_id and row.client.user.is_active else 'Pendiente de activación'}
 
 
@@ -608,4 +608,4 @@ def review_queue(request):
         Q(state=UnionMembership.State.PENDING, accepted_at__isnull=False) |
         Q(state=UnionMembership.State.PENDING, origin='qr_worker') | Q(recovery_requested_at__isnull=False)
     ).select_related('union__agreement','client__user').order_by('-changed_at')[:200]
-    return private([{**worker_summary(row), 'organization': row.union.agreement.name} for row in rows])
+    return private([{**worker_summary(row), 'organization': row.union.agreement.display_name} for row in rows])

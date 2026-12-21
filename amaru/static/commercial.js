@@ -1,4 +1,4 @@
-/* Interfaz comercial académica. Django calcula importes, permisos y existencias. */
+/* Interfaz comercial. Django calcula importes, permisos y existencias. */
 window.AmaruCommercial=function(ctx){
  'use strict';
  const {api,esc,head,panel,input,select,area,check,form,table,btn,link,note,currency,date,dialog,close,message,has,session,screen,params,pages,list}=ctx;
@@ -7,6 +7,22 @@ window.AmaruCommercial=function(ctx){
  const benefitTypes=[['percent','Descuento porcentual'],['fixed','Descuento fijo'],['price','Precio preferencial unitario'],['catalog','Catálogo exclusivo'],['mining','Lentes mineros'],['family','Cargas familiares'],['evaluation','Evaluación visual'],['contribution','Aporte de organización'],['other','Otro']];
  const tabs=[['resumen','Resumen'],['productos','Productos'],['variantes','Variantes'],['brands','Marcas'],['product-models','Modelos'],['stock-categories','Categorías'],['suppliers','Proveedores'],['entry','Entradas'],['exit','Salidas'],['adjustment','Ajustes'],['historial','Kardex'],['alertas','Alertas'],['reportes','Reportes']];
  const managed={brands:['Marcas','brand'], 'product-models':['Modelos','productmodel'], 'stock-categories':['Categorías','stockcategory'],suppliers:['Proveedores','supplier']};
+ // Solo se traducen los textos exactos de los registros iniciales. Conservamos los originales.
+ const itemLabels=new Map([
+  ...['DISP','BAJO','CERO'].map(code=>['DEMO · Accesorio ficticio '+code,'Accesorio '+code]),
+  ...['Lentes particulares','Lentes de seguridad','Cristales','Lentes particulares Niebla','Armazón particular Trébol'].map(name=>['DEMO · '+name,name])
+ ]);
+ const itemLabel=value=>itemLabels.get(value)??value;
+ const benefitLabels=new Map([['DEMO · Aporte ficticio','Aporte del convenio'],['DEMO · Descuento 10 %','Descuento 10 %']]);
+ const reviewLabels=new Map([
+  ['Revisión ficticia preparada para demostración académica.','Revisión registrada sin movimiento de fondos.'],
+  ['Comprobante académico recibido para revisión.','Comprobante recibido para revisión.']
+ ]);
+ const reviewLabel=value=>reviewLabels.get(value)??value;
+ const movementLabels=new Map([
+  ['Stock ficticio para demostración académica','Saldo inicial de inventario'],
+  ['Saldo inicial ficticio','Saldo inicial de inventario'],['Salida ficticia por muestra','Salida de inventario']
+ ]);
  const chosen=(key)=>params.get(key)||'';
  let currentPayment=null;
  const checkoutSteps=stage=>'<ol class="checkout-steps" aria-label="Etapas de compra">'+['Carrito','Transferencia','Comprobante'].map((label,index)=>'<li '+(index+1===stage?'aria-current="step"':'')+'><span>'+ (index+1)+'</span>'+label+'</li>').join('')+'</ol>';
@@ -15,8 +31,8 @@ window.AmaruCommercial=function(ctx){
   const data=await api('payments/');
   return panel('Mis compras y pagos',note('El comprobante se revisa antes de aprobar el pago. Puedes retomar aquí un pago iniciado desde el carrito.')+
    table(['Folio / Productos','Fecha','Total','Estado del pedido','Estado del pago','Observaciones','Acciones'],data.results.map(p=>[
-    esc(p.folio)+'<br>'+p.items.map(i=>esc(i.name)+' × '+i.quantity).join('<br>'),esc(date(p.created_at)),currency(p.amount),esc(p.order?p.order.folio+' · '+p.order.state:'Pendiente de aprobación del pago'),esc(p.state_label),esc(p.history.at(-1)?.observations||'Sin observaciones'),
-    link('Ver pago y comprobantes','carrito.html?pago='+p.id)+(p.vouchers.length?link('Descargar último comprobante',p.vouchers.at(-1).url):'')]))+
+    esc(p.folio)+'<br>'+p.items.map(i=>esc(itemLabel(i.name))+' × '+i.quantity).join('<br>'),esc(date(p.created_at)),currency(p.amount),esc(p.order?p.order.folio+' · '+p.order.state:'Pendiente de aprobación del pago'),esc(p.state_label),esc(reviewLabel(p.history.at(-1)?.observations)||'Sin observaciones'),
+    link('Ver pago y comprobantes','carrito.html?pago='+p.id)+(p.vouchers.length?link('Descargar último comprobante',p.vouchers.at(-1).url+'?presentacion=1'):'')]))+
    (data.next?link('Ver todos mis pagos','pagos.html'):''));
  }
  const options=rows=>rows.map(r=>[r.id,r.name]);
@@ -41,7 +57,7 @@ window.AmaruCommercial=function(ctx){
  }
  async function benefitForm(id,agreement){
   const [b,agreements,categories,products]=await Promise.all([id?api('benefits/'+id+'/'):Promise.resolve({agreement}),api('agreements/'),api('stock-categories/'),api('catalog-management/')]);
-  dialog(id?'Editar beneficio':'Crear beneficio',note('Usa condiciones aprobadas por la óptica. Los datos de la demostración son ficticios.')+
+  dialog(id?'Editar beneficio':'Crear beneficio',note('Usa las condiciones aprobadas por la óptica.')+
    form('commerce-benefit',hidden('id',id||'')+input('name','Nombre','text',b.name)+select('agreement','Convenio',options(agreements.results),b.agreement)+
     area('description','Descripción',b.description)+select('kind','Tipo de beneficio',benefitTypes,b.kind)+input('value','Porcentaje o monto CLP','number',b.value??'','min="0" max="999999999" step="0.01"')+
     select('role','Beneficiarios',[['all','Titular y cargas'],['titular','Titular'],['carga','Carga familiar']],b.role||'all')+
@@ -67,14 +83,14 @@ window.AmaruCommercial=function(ctx){
    screen.innerHTML+=panel('Historial de movimientos',form('commerce-movement-search',input('item','ID de artículo','number',chosen('item'),'min="1"')+
     select('kind','Movimiento',[['','Todos'],['entry','Entrada'],['exit','Salida'],['adjustment','Ajuste']],chosen('kind'))+input('desde','Desde','date',chosen('desde'),'')+input('hasta','Hasta','date',chosen('hasta'),''),'Buscar')+
     table(['Fecha','Producto / SKU','Movimiento','Entrada','Salida','Stock anterior','Stock final','Referencia','Responsable','Motivo'],data.results.map(m=>[
-     esc(date(m.created_at)),esc(m.name)+'<br>'+esc(m.sku),esc({entry:'Entrada',exit:'Salida',adjustment:'Ajuste'}[m.kind]||m.kind),m.delta>0?m.delta:'—',m.delta<0?-m.delta:'—',m.before,m.after,esc(m.reference),esc(m.actor_name),esc(m.reason)])))+pages(data);return;
+     esc(date(m.created_at)),esc(m.name)+'<br>'+esc(m.display_sku||m.sku),esc({entry:'Entrada',exit:'Salida',adjustment:'Ajuste'}[m.kind]||m.kind),m.delta>0?m.delta:'—',m.delta<0?-m.delta:'—',m.before,m.after,esc(m.reference),esc(m.actor_name),esc(m.display_sku!==m.sku?movementLabels.get(m.reason)??m.reason:m.reason)])))+pages(data);return;
   }
   if(view==='resumen'){
-   const [s,recent]=await Promise.all([api('stock/summary/'),api('stock-movements/')]);
+   const [s,recent]=await Promise.all([api('stock/summary/'),has('view_stockmovement')?api('stock-movements/'):null]);
    const values=[['Productos',s.products],['Unidades físicas',s.physical],['Disponibles',s.available],['Reservadas',s.reserved],['Stock bajo',s.low],['Agotados',s.empty],['Inconsistencias',s.inconsistent]];
    if(s.value!==undefined)values.push(['Valor a costo',currency(s.value)]);
    screen.innerHTML+='<div class="stats">'+values.map(([l,n])=>`<article class="stat"><div>${l}</div><strong>${esc(n)}</strong></article>`).join('')+'</div>'+
-    panel('Movimientos recientes',table(['Fecha','Producto','Tipo','Cantidad','Stock final'],recent.results.slice(0,8).map(m=>[esc(date(m.created_at)),esc(m.name),esc({entry:'Entrada',exit:'Salida',adjustment:'Ajuste'}[m.kind]||m.kind),m.delta,m.after])))+
+    (recent?panel('Movimientos recientes',table(['Fecha','Producto','Tipo','Cantidad','Stock final'],recent.results.slice(0,8).map(m=>[esc(date(m.created_at)),esc(m.name),esc({entry:'Entrada',exit:'Salida',adjustment:'Ajuste'}[m.kind]||m.kind),m.delta,m.after]))):'')+
     note('Las reservas vencidas dejan de bloquear existencias. Las aprobadas se conservan hasta entrega o revisión administrativa.');return;
   }
   if(view==='reportes'){
@@ -86,7 +102,7 @@ window.AmaruCommercial=function(ctx){
     form('commerce-stock-search',hidden('vista','productos')+input('q','Nombre o SKU del producto','search',chosen('q'),''),'Buscar productos')+
     actionBar(link('Administrar catálogo','catalogo.html?gestion=1')+link('Ver variantes','inventario.html?vista=variantes'))+
     table(['ID','Producto','SKU','Marca','Modelo','Precio de venta','Estado'],data.results.map(p=>[
-     p.id,esc(p.name),esc(p.sku),esc(p.brand_name||'—'),esc(p.model_name||'—'),p.reference_price==null?'Por confirmar':currency(p.reference_price),
+     p.id,esc(p.name),esc(p.display_sku||p.sku),esc(p.brand_name||'—'),esc(p.model_name||'—'),p.reference_price==null?'Por confirmar':currency(p.reference_price),
      p.active?'Activo':'Inactivo'])))+pages(data);return;
   }
   const query=new URLSearchParams([...params].filter(([k])=>['q','stock','active','brand','category_id','supplier'].includes(k)));
@@ -96,8 +112,8 @@ window.AmaruCommercial=function(ctx){
   if(view==='variantes')screen.innerHTML+=actionBar((has('view_product')?link('Administrar catálogo','catalogo.html?gestion=1'):'')+(has('add_productvariant')?btn('Crear variante inventariable','commerce-variant-new'):''));
   const canMove=has('add_stockmovement');
   screen.innerHTML+=panel('Existencias',table(['Identificadores','Producto / Variante','Marca / Modelo','Categoría / Proveedor','Ubicación / Precios','Físico','Reservado','Disponible','Mínimo','Estado','Acciones'],data.results.map(r=>[
-   'Artículo '+r.id+(r.product_id?' · Producto '+r.product_id:'')+'<br>SKU '+esc(r.sku||'—')+'<br>Barras '+esc(r.barcode||'—'),
-   esc(r.product_name||r.name)+'<br><small>'+esc([r.product_code,r.variant_label,r.color,r.size].filter(Boolean).join(' · '))+'</small>',
+   'Artículo '+r.id+(r.product_id?' · Producto '+r.product_id:'')+'<br>SKU '+esc(r.display_sku||r.sku||'—')+'<br>Barras '+esc(r.barcode||'—'),
+   esc(r.product_name||r.name)+'<br><small>'+esc([r.display_product_code||r.product_code,r.variant_label,r.color,r.size].filter(Boolean).join(' · '))+'</small>',
    esc([r.brand_name,r.model_name].filter(Boolean).join(' · ')),esc([r.category_name,r.supplier_name].filter(Boolean).join(' · ')),
    esc(r.location||'—')+'<br>'+ (r.sale_price==null?'Precio por confirmar':'Venta '+currency(r.sale_price))+
     (r.unit_cost!=null?'<br>Costo '+currency(r.unit_cost):''),r.quantity,r.reserved,r.available,r.minimum,
@@ -148,14 +164,14 @@ window.AmaruCommercial=function(ctx){
    screen.innerHTML=head('Mis pagos','Consulta cada compra, sus comprobantes y el estado de revisión.')+
     link('Seguir comprando','catalogo.html')+panel('Historial de compras',table(
      ['Folio / Productos','Fecha','Total','Pedido','Pago','Observaciones','Comprobantes'],data.results.map(p=>[
-      esc(p.folio)+'<br>'+p.items.map(item=>esc(item.name)+' × '+item.quantity).join('<br>'),
+      esc(p.folio)+'<br>'+p.items.map(item=>esc(itemLabel(item.name))+' × '+item.quantity).join('<br>'),
       esc(date(p.created_at)),currency(p.amount),esc(p.order?.state||'Pendiente de aprobación'),
-      esc(p.state_label),esc(p.history.at(-1)?.observations||'—'),
+      esc(p.state_label),esc(reviewLabel(p.history.at(-1)?.observations)||'—'),
       link('Ver pago y comprobantes','carrito.html?pago='+p.id)+
-       (p.vouchers.length?link('Descargar último comprobante',p.vouchers.at(-1).url):'')])) )+pages(data);
+       (p.vouchers.length?link('Descargar último comprobante',p.vouchers.at(-1).url+'?presentacion=1'):'')])) )+pages(data);
    return;
   }
-  screen.innerHTML=head(has('view_transferpayment')?'Pagos y comprobantes':'Mis pagos','DEMOSTRACIÓN ACADÉMICA — No realizar transferencias reales.')+
+  screen.innerHTML=head(has('view_transferpayment')?'Pagos y comprobantes':'Mis pagos','Las transferencias bancarias no están habilitadas.')+
    note('Revisa los comprobantes enviados para registrar el resultado del pago.')+
    (has('change_transferconfiguration')?btn('Configurar transferencia y reservas','commerce-bank'):'')+
    panel('Buscar pagos',form('commerce-payment-search',input('q','Nombre o referencia de pago','search',chosen('q'),'')+input('rut','RUT del cliente','text',chosen('rut'),'')+
@@ -165,45 +181,56 @@ window.AmaruCommercial=function(ctx){
     esc(p.reference)+'<br>'+esc(p.folio),esc(p.client_name)+'<br>'+esc(p.rut),esc(p.agreement||'Particular'),currency(p.amount),p.vouchers.length?currency(p.vouchers.at(-1).declared_amount):'—',
     esc(date(p.created_at)),esc(p.state_label),link('Ver pago y comprobantes','pagos.html?pago='+p.id)])))+pages(data);
  }
+ // Los pagos conservan su configuración original. Estos valores no son datos bancarios.
+ function bankValue(key,value){
+  const disabled={
+   recipient:['Ópticas Amaru · DEMOSTRACIÓN','Ópticas Amaru'],
+   bank:['Banco ficticio · SIN OPERACIÓN','Banco no habilitado'],
+   account_type:['Cuenta de demostración','Cuenta no operativa'],
+   account_number:['DEMO-NO-OPERATIVA','No disponible'],
+   holder_rut:['DEMO-SIN-RUT-BANCARIO','No informado']
+  };
+  return disabled[key]&&value===disabled[key][0]?disabled[key][1]:value;
+ }
  async function paymentDetail(id,modal=true,checkout=false){
   const p=await api('payments/'+id+'/');currentPayment=p;
   const bankLabels={recipient:'Titular',bank:'Banco',account_type:'Tipo de cuenta',account_number:'Número de cuenta',holder_rut:'RUT del titular',email:'Correo'};
-  const bankRows=Object.entries(bankLabels).map(([key,label])=>[label,p.bank[key]]).filter(([,value])=>value);
+  const bankRows=Object.entries(bankLabels).map(([key,label])=>[label,bankValue(key,p.bank[key])]).filter(([,value])=>value);
   bankRows.push(['Referencia de pago',p.reference]);
   const copyIcon=(label,value)=>`<button type="button" class="button soft button-compact copy-button" data-op="commerce-copy" data-id="${esc(value)}" aria-label="Copiar ${esc(label.toLowerCase())}" title="Copiar ${esc(label.toLowerCase())}"><span aria-hidden="true" class="copy-icon"></span></button>`;
   const copyText=[...bankRows,['Monto total (CLP)',p.amount]].map(([label,value])=>`${label}: ${value}`).join('\n');
-  let body=(checkout?checkoutSteps(['pending','rejected'].includes(p.state)?2:3):'')+note('Pago de demostración académica. No realizar transferencias reales.')+
+  let body=(checkout?checkoutSteps(['pending','rejected'].includes(p.state)?2:3):'')+note('Esta cuenta no está habilitada. No realices transferencias a esta cuenta.')+
    '<div class="transfer-layout">'+panel('Transferencia bancaria','<dl class="transfer-data">'+bankRows.map(([label,value])=>
     `<div><dt>${esc(label)}</dt><dd><span>${esc(value)}</span>${copyIcon(label,value)}</dd></div>`).join('')+'</dl>'+
     `<div class="actions"><button type="button" class="button soft" data-op="commerce-copy" data-id="${esc(copyText)}">Copiar todos los datos</button><span data-copy-status role="status"></span></div>`)+
    panel('Resumen del pago',`<dl class="transfer-summary"><div><dt>Folio</dt><dd>${esc(p.folio)}</dd></div><div><dt>Cliente</dt><dd>${esc(p.client_name)}</dd></div>
     <div><dt>Estado</dt><dd><strong data-payment-state>${esc(p.state_label)}</strong></dd></div><div><dt>Subtotal</dt><dd>${currency(p.original_amount)}</dd></div>
-    <div><dt>Descuento${p.benefit.name?' · '+esc(p.benefit.name):''}</dt><dd>${currency(p.benefit.discount||0)}</dd></div>
+    <div><dt>Descuento${p.benefit.name?' · '+esc(benefitLabels.get(p.benefit.name)??p.benefit.name):''}</dt><dd>${currency(p.benefit.discount||0)}</dd></div>
     <div class="transfer-total"><dt>Total final</dt><dd><strong>${currency(p.amount)}</strong>${copyIcon('monto total',p.amount)}</dd></div></dl>`)+ '</div>';
   if(['submitted','review'].includes(p.state))body+=note('Tu comprobante está siendo revisado por Óptica Amaru. Subirlo no significa que el pago esté aprobado.');
-  if(p.state==='rejected')body+=note('La óptica solicitó un nuevo comprobante: '+(p.history.at(-1)?.observations||'Revisa el archivo y vuelve a enviarlo.'));
+  if(p.state==='rejected')body+=note('La óptica solicitó un nuevo comprobante: '+(reviewLabel(p.history.at(-1)?.observations)||'Revisa el archivo y vuelve a enviarlo.'));
   if(!has('view_transferpayment')&&['pending','rejected'].includes(p.state))body+=panel('Subir comprobante de transferencia',form('commerce-voucher',hidden('id',id)+hidden('checkout',checkout?'1':'')+
    input('declared_amount','Monto declarado CLP','number',p.amount,'required min="0" step="1"')+
    '<div class="voucher-picker wide"><span class="document-icon" aria-hidden="true"></span><div><label for="voucher-file">Seleccionar comprobante</label><p id="voucher-formats">JPG, JPEG, PNG o PDF · Máximo 5 MB</p><input id="voucher-file" aria-describedby="voucher-formats" type="file" name="file" required accept=".jpg,.jpeg,.png,.pdf"><div class="voucher-preview" data-voucher-preview role="status"></div></div></div>','Enviar comprobante de pago'));
-  body+=panel('Productos y pedido',table(['Producto','Variante','Cantidad','Precio unitario'],p.items.map(line=>[esc(line.name),esc(line.variant||'Modelo único'),line.quantity,currency(line.unit_price)]))+
+  body+=panel('Productos y pedido',table(['Producto','Variante','Cantidad','Precio unitario'],p.items.map(line=>[esc(itemLabel(line.name)),esc(line.variant||'Modelo único'),line.quantity,currency(line.unit_price)]))+
    note(p.order?p.order.folio+' · '+p.order.state:'Pendiente de aprobación del pago y creación de la orden.'));
   if(p.vouchers.length)body+=panel('Comprobantes',table(['Fecha','Monto declarado','Archivo privado'],p.vouchers.map(v=>[
    esc(date(v.created_at)),currency(v.declared_amount),actionBar(
-    '<a class="button soft" target="_blank" rel="noopener noreferrer" href="'+esc(v.url+'?vista=1')+'">Ver comprobante</a>'+
-    link('Descargar comprobante',v.url))])));
+    '<a class="button soft" target="_blank" rel="noopener noreferrer" href="'+esc(v.url+'?vista=1&presentacion=1')+'">Ver comprobante</a>'+
+    link('Descargar comprobante',v.url+'?presentacion=1'))])));
   if(has('change_transferpayment')&&p.vouchers.length&&!['approved','cancelled'].includes(p.state))body+=actionBar(btn('Aprobar pago','commerce-review-choice','approved')+btn('Rechazar pago','commerce-review-choice','rejected')+btn('Solicitar nuevo comprobante','commerce-review-choice','rejected'));
-  if(has('change_transferpayment')&&!['approved','cancelled'].includes(p.state))body+=panel('Revisión autorizada',note('Contrasta el comprobante con los movimientos bancarios efectivos. En esta demostración se utiliza evidencia ficticia.')+
+  if(has('change_transferpayment')&&!['approved','cancelled'].includes(p.state))body+=panel('Revisión autorizada',note('Revisa el monto y el comprobante. Este registro no acredita una transferencia bancaria.')+
    form('commerce-review',hidden('id',id)+hidden('expected_state',p.state)+hidden('voucher',p.vouchers.at(-1)?.id||'')+
     select('state','Decisión',p.vouchers.length?[['review','En revisión'],['approved','Aprobar pago'],['rejected','Rechazar y solicitar nuevo comprobante'],['cancelled','Cancelar pago']]:[['cancelled','Cancelar pago']])+
-    area('observations','Observaciones o motivo de rechazo')+check('bank_checked','Contrasté el monto con la evidencia bancaria ficticia.')+
+    area('observations','Observaciones o motivo de rechazo')+check('bank_checked','Verifiqué el monto con el respaldo bancario disponible.')+
     check('confirmed','Confirmo esta decisión y sus efectos sobre la reserva.'),'Registrar revisión'));
-  body+=panel('Historial de revisión',table(['Fecha','Estado','Observaciones'],p.history.map(r=>[esc(date(r.created_at)),esc(paymentStates.find(([key])=>key===r.state)?.[1]||r.state),esc(r.observations)])));
+  body+=panel('Historial de revisión',table(['Fecha','Estado','Observaciones'],p.history.map(r=>[esc(date(r.created_at)),esc(paymentStates.find(([key])=>key===r.state)?.[1]||r.state),esc(reviewLabel(r.observations))])));
   if(modal)dialog('Pago mediante transferencia bancaria',body);
-  else screen.innerHTML=head(checkout?'Finalizar compra':'Pago mediante transferencia bancaria','Transferencia simulada y revisión del comprobante.')+actionBar(link(checkout?'Volver a mi carrito':'Volver a pagos',checkout?'carrito.html':'pagos.html')+link('Mis pedidos','consulta.html'))+body;
+  else screen.innerHTML=head(checkout?'Finalizar compra':'Pago mediante transferencia bancaria','Detalle del pago y revisión del comprobante.')+actionBar(link(checkout?'Volver a mi carrito':'Volver a pagos',checkout?'carrito.html':'pagos.html')+link('Mis pedidos','consulta.html'))+body;
  }
  async function bankForm(){
   const data=await api('transfer-configuration/');
-  dialog('Configuración de transferencia',note('La demostración muestra un banco y una cuenta inoperativos. La utilización comercial necesita aprobación de la empresa.')+
+  dialog('Configuración de transferencia',note('Los datos de pago que se muestran al cliente no permiten transferencias. La habilitación requiere autorización de la empresa.')+
    form('commerce-bank',input('recipient','Destinatario','text',data.recipient)+input('bank','Banco','text',data.bank)+input('account_type','Tipo de cuenta','text',data.account_type)+
     input('account_number','Número de cuenta','text',data.account_number)+input('holder_rut','RUT del titular','text',data.holder_rut)+input('email','Correo','email',data.email,'')+
     input('reserve_hours','Duración de reserva pendiente (horas)','number',data.reserve_hours,'required min="1" max="720"')));
@@ -298,5 +325,5 @@ window.AmaruCommercial=function(ctx){
   preview.textContent=file.name+' · '+(file.size/1024).toFixed(0)+' KB. Puedes seleccionar otro archivo para reemplazarlo.';
   if(['image/jpeg','image/png'].includes(file.type)&&file.size<=5*1024*1024){const img=document.createElement('img');img.alt='Vista previa del comprobante seleccionado';const url=URL.createObjectURL(file);img.onload=img.onerror=()=>URL.revokeObjectURL(url);img.src=url;preview.append(img);}
  });
- return {benefitsPage,inventoryPage,paymentsPage,checkoutPage,checkoutSteps,myPayments,submit,click};
+ return {itemLabel,benefitsPage,inventoryPage,paymentsPage,checkoutPage,checkoutSteps,myPayments,submit,click};
 };

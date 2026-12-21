@@ -42,7 +42,7 @@ def public_configuration(request):
     if parts.hostname in ('localhost','127.0.0.1','::1'):valid=False
     url=base+'/app/formulario_remoto.html?origen=qr' if valid else None
     return {'url':url,'scannable':bool(valid),'demo':demo,'staff_url':'http://127.0.0.1:8003/app/solicitudes.html' if demo else None,
-        'warning':'Demostración aislada: solo datos ficticios; solicitudes visibles en el panel local de demostración.' if demo else 'Configure una URL HTTPS accesible desde el celular.' if not valid else ''}
+        'warning':'Las solicitudes se guardan en el panel local. No ingreses datos personales reales.' if demo else 'Configure una URL HTTPS accesible desde el celular.' if not valid else ''}
 
 
 @api_view(['GET'])

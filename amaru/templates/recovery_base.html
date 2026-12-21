@@ -10,7 +10,7 @@
 </head><body class="recovery-page">
 <main class="recovery-card">
   <a class="brand" href="/app/"><img class="brand-eye" width="96" height="38" src="{% static 'interfaz/img/ojo-amaru-oficial.png' %}" alt="Ópticas Amaru · Inicio"></a>
-  {% if user.is_authenticated %}<p class="session-identity">Hola, {{ user.get_full_name|default:user.username }}</p>{% endif %}
+  {% if user.is_authenticated %}<p class="session-identity">Hola, {{ account_label }}</p>{% endif %}
   {% block content %}{% endblock %}
   <p><a href="/app/consulta.html">Volver a iniciar sesión</a></p>
 </main></body></html>

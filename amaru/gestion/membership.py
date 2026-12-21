@@ -7,6 +7,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from .api import VerificationInput, review_membership
+from .initial_rules import field_label
 from .models import AgreementRepresentative, Inquiry
 
 
@@ -60,7 +61,7 @@ def validate_code(request):
     row = valid_manual_agreement(request.data.get('code') if isinstance(request.data, dict) else None)
     if not row:
         return Response({'detail': 'Ingresa un código de convenio válido.'}, status=400)
-    return Response({'organization': row.name, 'allow_dependents': row.allow_dependents}, headers={'Cache-Control': 'no-store'})
+    return Response({'organization': row.display_name, 'allow_dependents': row.allow_dependents}, headers={'Cache-Control': 'no-store'})
 
 
 def valid_manual_agreement(code):
@@ -77,11 +78,11 @@ def queue(request):
     if representative is None or not representative.agreement.available or hasattr(representative.agreement, 'union'):
         raise PermissionDenied()
     rows = Inquiry.objects.filter(agreement=representative.agreement).exclude(verification_state='').order_by('-created_at', '-pk')[:100]
-    return Response({'organization': representative.agreement.name, 'organization_id': representative.agreement_id, 'requests': [summary(row) for row in rows]})
+    return Response({'organization': representative.agreement.display_name, 'organization_id': representative.agreement_id, 'requests': [summary(row) for row in rows]})
 
 
 def summary(row):
-    return {'id': row.pk, 'name': row.name, 'rut': row.registration_rut, 'role': row.agreement_role,
+    return {'id': row.pk, 'name': field_label(row, 'name', row.name), 'rut': row.registration_rut, 'role': row.agreement_role,
             'state': row.verification_state, 'received': row.created_at.date()}
 
 
