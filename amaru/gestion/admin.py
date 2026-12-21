@@ -7,12 +7,26 @@ from django.utils.html import format_html
 from django.contrib.auth.models import User,Group
 from django.contrib.auth.admin import UserAdmin,GroupAdmin
 from .models import *
+from .forms import DisplayForm
+from .initial_rules import field_label, label
 from .services import audit,record_consent
+from .presentation import account_label, display_benefit, display_payment_details
+
+
+def account_link(user):
+    if not user:
+        return None
+    label = account_label(user)
+    return format_html('<a href="{}">{} · #{}</a>', reverse('admin:auth_user_change', args=[user.pk]), label, user.pk)
+
+
 admin.site.site_header='Administración de Ópticas Amaru'
 admin.site.site_title='Ópticas Amaru'
 admin.site.index_title='Gestión del sistema'
 admin.site.site_url = '/app/dashboard.html'
 class LoggedAdmin(admin.ModelAdmin):
+    form = DisplayForm
+
     def save_model(self,request,obj,form,change):
         super().save_model(request,obj,form,change);audit(request.user,'Actualización administrativa' if change else 'Registro administrativo',obj)
     def delete_model(self,request,obj):
@@ -21,10 +35,21 @@ class LoggedAdmin(admin.ModelAdmin):
         for obj in queryset:audit(request.user,'Eliminación administrativa',obj)
         super().delete_queryset(request,queryset)
 class ClientAdmin(LoggedAdmin):
-    list_display=['rut','name','category','consent','consent_at']
+    list_display=['rut','client_label','category','consent','consent_at']
+
+    @admin.display(description='Nombre', ordering='name')
+    def client_label(self, obj):
+        return obj.display_name
+
     search_fields=['rut','name','email']
     list_filter=['active','category','agreement']
-    readonly_fields = ('user',)
+    exclude = ('user',)
+    readonly_fields = ('cuenta',)
+
+    @admin.display(description='Cuenta de usuario')
+    def cuenta(self, obj):
+        return account_link(obj.user)
+
     change_form_template = 'admin/gestion/client/change_form.html'
 
     def get_urls(self):
@@ -35,13 +60,115 @@ class ClientAdmin(LoggedAdmin):
     def save_model(self,request,obj,form,change):
         super().save_model(request,obj,form,change);record_consent(obj,request.user)
 class AuditAdmin(admin.ModelAdmin):
-    list_display=['at','actor','action','model','record_id']
+    list_display=['at','responsable','accion','model','record_id']
+    list_select_related = ('actor',)
+    fields = ('at', 'responsable', 'accion', 'model', 'record_id')
+    readonly_fields = fields
+
+    @admin.display(description='Responsable', ordering='actor')
+    def responsable(self, obj):
+        return obj.actor_display
+
+    @admin.display(description='Acción', ordering='action')
+    def accion(self, obj):
+        return obj.action_display
+
     search_fields=['action','model','record_id','actor__username']
     list_filter=['model','at']
     def has_add_permission(self,request):return False
     def has_change_permission(self,request,obj=None):return False
     def has_delete_permission(self,request,obj=None):return False
 class ReadOnlyAdmin(admin.ModelAdmin):
+    # Las fichas de consulta comparten las etiquetas con el panel del personal.
+    # Los datos registrados y los campos editables conservan sus valores originales.
+    def get_fields(self, request, obj=None):
+        fields = super().get_fields(request, obj)
+        labels = {'actor': 'responsable', 'submitted_by': 'enviado_por', 'confirmed_by': 'confirmado_por'}
+        if issubclass(self.model, ProductBase):
+            labels.update(notes='observaciones', characteristics='caracteristicas')
+        labels.update({
+            Inquiry: {'name': 'nombre', 'email': 'correo', 'reason': 'motivo_consulta', 'service': 'servicio'},
+            Inventory: {'name': 'nombre', 'location': 'ubicacion'},
+            Quote: {'benefit_snapshot': 'beneficio'},
+            QuoteLine: {'product_name': 'producto'},
+            TransferPayment: {'bank_snapshot': 'transferencia'},
+            PaymentReview: {'observations': 'revision'},
+            ProductVariant: {'sku': 'codigo'},
+            StockMovement: {'reason': 'motivo'},
+        }.get(self.model, {}))
+        return [labels.get(field, field) for field in fields]
+
+    @admin.display(description='Nombre', ordering='name')
+    def nombre(self, obj):
+        return field_label(obj, 'name', obj.name)
+
+    @admin.display(description='Correo electrónico')
+    def correo(self, obj):
+        return field_label(obj, 'email', obj.email)
+
+    @admin.display(description='Motivo')
+    def motivo_consulta(self, obj):
+        return field_label(obj, 'reason', obj.reason)
+
+    @admin.display(description='Servicio')
+    def servicio(self, obj):
+        return field_label(obj, 'service', obj.service)
+
+    @admin.display(description='Ubicación')
+    def ubicacion(self, obj):
+        return field_label(obj, 'location', obj.location)
+
+    @admin.display(description='Usuario responsable')
+    def responsable(self, obj):
+        return account_link(obj.actor)
+
+    @admin.display(description='Enviado por')
+    def enviado_por(self, obj):
+        return account_link(obj.submitted_by)
+
+    @admin.display(description='Confirmado por')
+    def confirmado_por(self, obj):
+        return account_link(obj.confirmed_by)
+
+    @admin.display(description='Observaciones')
+    def observaciones(self, obj):
+        return obj.notes_display
+
+    @admin.display(description='Características')
+    def caracteristicas(self, obj):
+        return '\n'.join(f'{k} · {v}' for k, v in obj.characteristics_display)
+
+    @admin.display(description='Beneficio aplicado')
+    def beneficio(self, obj):
+        return display_benefit(obj.benefit_snapshot)
+
+    @admin.display(description='Nombre del producto')
+    def producto(self, obj):
+        return label('Product', 'name', obj.product_name)
+
+    @admin.display(description='Datos de transferencia registrados')
+    def transferencia(self, obj):
+        return display_payment_details(obj.bank_snapshot)
+
+    @admin.display(description='Observaciones')
+    def revision(self, obj):
+        return {
+            'Revisión ficticia preparada para demostración académica.': 'Revisión registrada sin movimiento de fondos.',
+            'Comprobante académico recibido para revisión.': 'Comprobante recibido para revisión.',
+        }.get(obj.observations, obj.observations)
+
+    @admin.display(description='SKU')
+    def codigo(self, obj):
+        return obj.display_sku
+
+    @admin.display(description='Motivo')
+    def motivo(self, obj):
+        return {
+            'Stock ficticio para demostración académica': 'Saldo inicial de inventario',
+            'Saldo inicial ficticio': 'Saldo inicial de inventario',
+            'Salida ficticia por muestra': 'Salida de inventario',
+        }.get(obj.reason, obj.reason)
+
     def has_add_permission(self,request):return False
     def has_change_permission(self,request,obj=None):return False
     def has_delete_permission(self,request,obj=None):return False
@@ -68,6 +195,18 @@ def permission_label(permission):
 
 
 class LoggedUserAdmin(UserAdmin, LoggedAdmin):
+    list_display = ('account', 'contact_email', 'is_staff', 'is_active')
+
+    @admin.display(description='Usuario', ordering='username')
+    def account(self, obj):
+        return f'{account_label(obj)} · #{obj.pk}'
+
+    @admin.display(description='Correo electrónico', ordering='email')
+    def contact_email(self, obj):
+        if obj.email in (obj.username+'@demo.example', obj.username+'@example.invalid'):
+            return None
+        return obj.email
+
     search_fields = ('username', 'first_name', 'last_name', 'email', 'client__rut', 'client__name')
     list_filter = ('is_active', 'is_staff', 'groups', PendingAccountFilter)
 
@@ -148,7 +287,7 @@ class ProductAdmin(LoggedAdmin):
 
 @admin.register(Inquiry)
 class InquiryAdmin(ReadOnlyAdmin):
-    list_display = ('public_reference', 'name', 'kind', 'day', 'slot', 'status')
+    list_display = ('public_reference', 'nombre', 'kind', 'day', 'slot', 'status')
     list_filter = ('kind', 'status', 'day')
     search_fields = ('name', 'registration_rut', 'client__rut', 'phone')
     list_select_related = ('client',)
@@ -172,7 +311,13 @@ class RepresentativeForm(forms.ModelForm):
 
 class AgreementRepresentativeAdmin(LoggedAdmin):
     form = RepresentativeForm
-    list_display = ['user', 'agreement', 'active']
+    list_display = ['representative', 'agreement', 'active']
+    list_select_related = ('user', 'agreement')
+
+    @admin.display(description='Representante', ordering='user__username')
+    def representative(self, obj):
+        return f'{account_label(obj.user)} · #{obj.user_id}'
+
     autocomplete_fields = ['user']
 
 

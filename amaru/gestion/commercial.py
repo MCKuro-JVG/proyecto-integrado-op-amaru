@@ -8,6 +8,10 @@ from pathlib import Path
 from django.core.exceptions import ValidationError as ModelValidationError
 from django.db import transaction
 from django.db.models import Q, Sum
+from .initial_documents import reference_response
+from .presentation import account_label
+from .initial_rules import label
+from .serializers import DisplaySerializer
 from django.http import FileResponse, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -30,8 +34,8 @@ from . import benefits, stock
 from .validators import normalize_rut, validate_document
 
 
-class BenefitSerializer(serializers.ModelSerializer):
-    agreement_name = serializers.CharField(source='agreement.name', read_only=True)
+class BenefitSerializer(DisplaySerializer):
+    agreement_name = serializers.CharField(source='agreement.display_name', read_only=True)
 
     class Meta:
         model = AgreementBenefit
@@ -77,26 +81,26 @@ def my_benefits(request):
     return private(BenefitSerializer(rows, many=True).data)
 
 
-class BrandSerializer(serializers.ModelSerializer):
+class BrandSerializer(DisplaySerializer):
     class Meta:
         model = Brand
         fields = ['id', 'name', 'active']
 
 
-class ModelSerializer(serializers.ModelSerializer):
+class ModelSerializer(DisplaySerializer):
     brand_name = serializers.CharField(source='brand.name', read_only=True)
     class Meta:
         model = ProductModel
         fields = ['id', 'name', 'brand', 'brand_name', 'active']
 
 
-class CategorySerializer(serializers.ModelSerializer):
+class CategorySerializer(DisplaySerializer):
     class Meta:
         model = StockCategory
         fields = ['id', 'name', 'active']
 
 
-class SupplierSerializer(serializers.ModelSerializer):
+class SupplierSerializer(DisplaySerializer):
     class Meta:
         model = Supplier
         fields = ['id', 'name', 'rut', 'phone', 'email', 'address', 'contact', 'notes', 'active']
@@ -142,7 +146,7 @@ class Suppliers(Records):
     serializer_class = SupplierSerializer
 
 
-class VariantSerializer(serializers.ModelSerializer):
+class VariantSerializer(DisplaySerializer):
     image = serializers.ImageField(required=False, write_only=True)
     product_name = serializers.CharField(source='product.name', read_only=True)
     supplier_name = serializers.CharField(source='supplier.name', read_only=True, allow_null=True)
@@ -190,7 +194,7 @@ class Variants(Records):
             product.save(update_fields=['variants'])
         if not row.label and product.variants:
             raise ValidationError('Selecciona una variante del producto o crea un producto de modelo único.')
-        Inventory.objects.create(variant=row, name=f'{product.name} {row.label}'.strip(), category=product.category)
+        Inventory.objects.create(variant=row, name=f'{product.display_name} {row.label}'.strip(), category=product.category)
         audit(self.request.user, 'Variante inventariable creada', row)
 
     @transaction.atomic
@@ -200,9 +204,11 @@ class Variants(Records):
         super().perform_update(serializer)
 
 
-class StockSerializer(serializers.ModelSerializer):
+class StockSerializer(DisplaySerializer):
     sku = serializers.CharField(source='variant.sku', read_only=True, default='')
     product_code = serializers.CharField(source='variant.product.sku', read_only=True, default='')
+    display_sku = serializers.CharField(source='variant.display_sku', read_only=True, default='')
+    display_product_code = serializers.CharField(source='variant.product.display_sku', read_only=True, default='')
     barcode = serializers.CharField(source='variant.barcode', read_only=True, default='')
     product_name = serializers.CharField(source='variant.product.name', read_only=True, default='')
     product_id = serializers.IntegerField(source='variant.product_id', read_only=True, default=None)
@@ -223,7 +229,7 @@ class StockSerializer(serializers.ModelSerializer):
     class Meta:
         model = Inventory
         fields = ['id', 'name', 'category', 'variant', 'quantity', 'minimum', 'location', 'unit_cost', 'notes',
-                  'sku', 'barcode', 'product_id', 'product_name', 'product_code', 'variant_label', 'color', 'size', 'sale_price',
+                  'sku', 'display_sku', 'barcode', 'product_id', 'product_name', 'product_code', 'display_product_code', 'variant_label', 'color', 'size', 'sale_price',
                   'brand_name', 'model_name', 'category_name', 'supplier_name', 'reserved', 'available', 'deficit', 'active']
         read_only_fields = ['name', 'category', 'variant', 'quantity']
 
@@ -352,13 +358,16 @@ class Stocks(Records):
         code = item.variant.barcode or item.variant.sku
         buffer = BytesIO()
         page = canvas.Canvas(buffer, pagesize=(280, 155))
+        page.setTitle('Etiqueta de inventario')
+        page.setAuthor('Ópticas Amaru')
         page.setFont('Helvetica', 10)
-        page.drawString(12, 135, item.name[:42])
-        drawing = createBarcodeDrawing('Code128', value=code, barHeight=40, humanReadable=True)
+        page.drawString(12, 135, item.display_name[:42])
+        drawing = createBarcodeDrawing('Code128', value=code, barHeight=40,
+                                       humanReadable=bool(item.variant.barcode) or code == item.variant.display_sku)
         drawing.scale(min(1, 250/drawing.width), 1)
         drawing.drawOn(page, 12, 50)
         page.setFont('Helvetica', 8)
-        page.drawString(12, 25, 'Identificador interno Code 128 · SKU ' + item.variant.sku[:35])
+        page.drawString(12, 25, 'Identificador interno Code 128 · SKU ' + item.variant.display_sku[:35])
         page.save()
         return FileResponse(BytesIO(buffer.getvalue()), filename='etiqueta-interna.pdf', content_type='application/pdf')
 
@@ -370,23 +379,28 @@ class Stocks(Records):
         writer = csv.writer(out)
         writer.writerow(['Artículo', 'SKU', 'Físico', 'Reservado', 'Disponible', 'Mínimo', 'Déficit'])
         for row in self.get_queryset().iterator(chunk_size=100):
-            name = row.name
+            name = row.display_name
             if name.startswith(('=', '+', '-', '@')):
                 name = "'" + name
-            writer.writerow([name, "'" + row.variant.sku if row.variant_id else '', row.quantity,
+            writer.writerow([name, "'" + row.variant.display_sku if row.variant_id else '', row.quantity,
                              row.reserved_units, row.available_units, row.minimum, max(0, -row.balance_units)])
         response = HttpResponse('\ufeff'+out.getvalue(), content_type='text/csv; charset=utf-8')
         response['Content-Disposition'] = 'attachment; filename="inventario.csv"'
         return response
 
 
-class MovementSerializer(serializers.ModelSerializer):
-    name = serializers.CharField(source='inventory.name', read_only=True)
+class MovementSerializer(DisplaySerializer):
+    name = serializers.CharField(source='inventory.display_name', read_only=True)
     sku = serializers.CharField(source='inventory.variant.sku', read_only=True, default='')
-    actor_name = serializers.CharField(source='actor.username', read_only=True)
+    display_sku = serializers.CharField(source='inventory.variant.display_sku', read_only=True, default='')
+    actor_name = serializers.SerializerMethodField()
+
+    def get_actor_name(self, movement):
+        return account_label(movement.actor)
+
     class Meta:
         model = StockMovement
-        fields = ['id', 'inventory', 'name', 'sku', 'kind', 'delta', 'before', 'after', 'reason', 'reference', 'actor_name', 'created_at']
+        fields = ['id', 'inventory', 'name', 'sku', 'display_sku', 'kind', 'delta', 'before', 'after', 'reason', 'reference', 'actor_name', 'created_at']
 
 
 class Movements(Records):
@@ -405,7 +419,7 @@ class Movements(Records):
         return filter_created_dates(rows, self.request.query_params)
 
 
-class BankSerializer(serializers.ModelSerializer):
+class BankSerializer(DisplaySerializer):
     class Meta:
         model = TransferConfiguration
         fields = ['recipient', 'bank', 'account_type', 'account_number', 'holder_rut', 'email', 'reserve_hours']
@@ -427,7 +441,7 @@ def bank_configuration(request):
             form = BankSerializer(row, data=request.data, partial=True)
             form.is_valid(raise_exception=True)
             form.save()
-            audit(request.user, 'Configuración académica de transferencia y reservas actualizada', row)
+            audit(request.user, 'Configuración de transferencia y reservas actualizada', row)
     return private({**BankSerializer(row).data, 'academic': True})
 
 
@@ -443,12 +457,12 @@ def payment_summary(payment):
     q = payment.quote
     order = getattr(q, 'order', None)
     return {'id': payment.pk, 'reference': str(payment.reference), 'quote': q.pk, 'folio': q.folio, 'method': 'transferencia',
-        'client_name': q.client.name, 'rut': q.client.rut, 'agreement': q.agreement.name if q.agreement else None,
+        'client_name': q.client.display_name, 'rut': q.client.rut, 'agreement': q.agreement.display_name if q.agreement else None,
         'amount': str(payment.amount), 'original_amount': str(q.original_amount or q.amount),
         'benefit': q.benefit_snapshot, 'state': payment.state, 'state_label': payment.get_state_display(),
         'created_at': payment.created_at, 'bank': payment.bank_snapshot, 'academic': True,
         'order': {'folio': order.folio, 'state': order.status} if order else None,
-        'items': [{'name': line.product_name or line.product.name, 'variant': line.variant,
+        'items': [{'name': label('Product', 'name', line.product_name or line.product.name), 'variant': line.variant,
                    'quantity': line.quantity, 'unit_price': str(line.unit_price)} for line in q.lines.all()],
         'vouchers': [{'id': v.pk, 'declared_amount': str(v.declared_amount), 'created_at': v.created_at,
                       'url': f'/api/payment-vouchers/{v.pk}/file/'} for v in payment.vouchers.all()],
@@ -536,7 +550,7 @@ def create_payment(q, user, *, expected_amount=None):
     # Campos operativos quedan preparados en configuración; la demostración entrega datos inoperativos.
     bank.update(bank='Banco ficticio · SIN OPERACIÓN', account_number='DEMO-NO-OPERATIVA', holder_rut='DEMO-SIN-RUT-BANCARIO')
     payment = TransferPayment.objects.create(quote=q, amount=final, bank_snapshot=dict(bank))
-    audit(user, 'Monto confirmado y transferencia académica solicitada', payment)
+    audit(user, 'Monto confirmado y solicitud de pago registrada', payment)
     return payment
 
 
@@ -587,7 +601,7 @@ def submit_voucher(request, pk):
             before = payment.state
             payment.state = 'submitted'
             payment.save(update_fields=['state', 'updated_at'])
-            PaymentReview.objects.create(payment=payment, voucher=voucher, before=before, after=payment.state, actor=request.user, observations='Comprobante académico recibido para revisión.')
+            PaymentReview.objects.create(payment=payment, voucher=voucher, before=before, after=payment.state, actor=request.user, observations='Comprobante recibido para revisión.')
             audit(request.user, 'Comprobante privado enviado', payment)
     except Exception:
         if saved:
@@ -603,8 +617,10 @@ def voucher_file(request, pk):
     suffix = Path(voucher.file.name).suffix.lower()
     content_type = {'.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg'}[suffix]
     preview = request.query_params.get('vista') == '1'
-    response = FileResponse(voucher.file.open('rb'), as_attachment=not preview,
-                            filename='comprobante-academico'+suffix, content_type=content_type)
+    response = reference_response(request, voucher, 'comprobante', attachment=not preview)
+    if response is None:
+        response = FileResponse(voucher.file.open('rb'), as_attachment=not preview,
+                                filename='comprobante-de-pago'+suffix, content_type=content_type)
     response['Cache-Control'] = 'private, no-store'
     response['X-Content-Type-Options'] = 'nosniff'
     response['Referrer-Policy'] = 'no-referrer'

@@ -278,7 +278,7 @@ def my_account(request):
             for row in inquiries
         ],
         'agreement': str(agreement) if agreement else None,
-        'memberships': [{'organization': row.union.agreement.name, 'state': row.state,
+        'memberships': [{'organization': row.union.agreement.display_name, 'state': row.state,
                          'role': row.role, 'available': row.state == 'active' and agreement_open(row.union)
                          and (row.role != 'carga' or row.union.agreement.allow_dependents)} for row in memberships],
         'quotes': [{'folio': row.folio, 'amount': row.amount, 'approved': row.approved} for row in quotes],

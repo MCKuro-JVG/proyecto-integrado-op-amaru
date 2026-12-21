@@ -1,5 +1,4 @@
 """Datos académicos repetibles. Las credenciales nuevas se escriben en una ruta privada explícita."""
-from io import BytesIO
 import json
 from pathlib import Path
 import secrets
@@ -8,12 +7,13 @@ from django.contrib.auth.models import Group, User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
-from PIL import Image, ImageDraw
+from gestion.initial_documents import reference_png
 from rest_framework.test import APIRequestFactory, force_authenticate
 from gestion.commercial import confirm_payment, review_payment, submit_voucher
 from gestion.models import (Agreement, AgreementBenefit, Brand, Client, Inquiry, Inventory, Product,
     ProductModel, ProductVariant, Quote, QuoteLine, StockCategory, Supplier, TransferPayment)
 from gestion.stock import move
+from gestion.initial_texts import BENEFIT_TERMS, COMMERCIAL_AGREEMENT, PAYMENT_NOTES, PRODUCTS
 
 
 class Command(BaseCommand):
@@ -36,7 +36,7 @@ class Command(BaseCommand):
         accounts={}
         with transaction.atomic():
             for username,group in [('cliente_comercial_demo','Cliente'),('vendedor_comercial_demo','Vendedor'),('administrador_comercial_demo','Administrador')]:
-                user,created=User.objects.get_or_create(username=username,defaults={'email':username+'@example.invalid'})
+                user,created=User.objects.get_or_create(username=username,defaults={'email':username+'@example.invalid', 'first_name':group})
                 if created:
                     password=secrets.token_urlsafe(20)
                     user.set_password(password)
@@ -46,37 +46,38 @@ class Command(BaseCommand):
                 user.groups.add(Group.objects.get(name=group))
                 accounts[group]=user
             customer=accounts['Cliente']
-            person,created=Client.objects.get_or_create(user=customer,defaults={'rut':'99000000-K','name':'DEMO ACADÉMICA · Cliente comercial ficticio',
-                'phone':'+56900000000','email':customer.email,'category':'particular'})
-            agreement,_=Agreement.objects.get_or_create(name='DEMO ACADÉMICA · Convenio comercial ficticio')
+            person,created=Client.objects.get_or_create(user=customer,defaults={'rut':'99000000-K','name':'Cliente de convenio',
+                'phone':'+56900000000','email':'convenio@example.invalid','category':'particular'})
+            agreement,_=Agreement.objects.get_or_create(name=COMMERCIAL_AGREEMENT)
             if created:
                 person.agreement=agreement
                 person.save(update_fields=['agreement'])
                 Inquiry.objects.create(idempotency_key=uuid4(),client=person,agreement=agreement,kind='registro',name=person.name,phone=person.phone,email=person.email,
-                    service='Demostración',reason='Afiliación ficticia preparada para revisión académica',registration_rut=person.rut,
+                    service='Registro de convenio',reason='Solicitud de afiliación al convenio',registration_rut=person.rut,
                     verification_state='aprobada',agreement_role='titular')
-            for name,kind,value in [('DEMO · Descuento 10 %','percent',10),('DEMO · Aporte ficticio','contribution',1500)]:
+            for name,kind,value in [('Descuento 10 %','percent',10),('Aporte del convenio','contribution',1500)]:
                 AgreementBenefit.objects.get_or_create(agreement=agreement,name=name,defaults={'kind':kind,'value':value,'active':True,
-                    'conditions':'Condición exclusivamente ficticia para demostración académica.'})
-            brand,_=Brand.objects.get_or_create(name='Marca Ficticia Amaru Demo')
-            model,_=ProductModel.objects.get_or_create(brand=brand,name='Modelo Ficticio A100')
-            category,_=StockCategory.objects.get_or_create(name='Accesorios de demostración')
-            supplier,_=Supplier.objects.get_or_create(name='Proveedor Ficticio de Demostración',defaults={'email':'proveedor@example.invalid','contact':'Contacto ficticio'})
+                    'conditions':BENEFIT_TERMS})
+            brand,_=Brand.objects.get_or_create(name='Línea Amaru')
+            model,_=ProductModel.objects.get_or_create(brand=brand,name='Modelo A100')
+            category,_=StockCategory.objects.get_or_create(name='Accesorios ópticos')
+            supplier,_=Supplier.objects.get_or_create(name='Proveedor de accesorios ópticos',defaults={'email':'proveedor@example.invalid','contact':'Contacto comercial'})
             for code,qty,minimum in [('DISP',30,5),('BAJO',2,5),('CERO',0,3)]:
-                product,_=Product.objects.get_or_create(sku='DEMO-COM-'+code,defaults={'name':'DEMO · Accesorio ficticio '+code,'category':'repuesto',
+                name, description = PRODUCTS['DEMO-COM-'+code]
+                product,_=Product.objects.get_or_create(sku='DEMO-COM-'+code,defaults={'name':name,'category':'repuesto',
                     'stock_category':category,'brand':brand,'model':model,'reference_price':10000,
-                    'description':'Producto ficticio sin utilización comercial.','variants':['Negro','Azul']})
+                    'description':description,'variants':['Negro','Azul']})
                 if not product.direct_checkout:
                     product.direct_checkout = True
                     product.save(update_fields=['direct_checkout'])
                 for color in product.variants:
                     variant,_=ProductVariant.objects.get_or_create(product=product,label=color,defaults={'sku':product.sku+'-'+color.upper(),
                         'barcode':'INTERNO-'+code+'-'+color.upper(),'color':color,'supplier':supplier})
-                    item,new=Inventory.objects.get_or_create(variant=variant,defaults={'name':product.name+' '+color,'category':'repuesto','minimum':minimum,'location':'Estante ficticio A1'})
+                    item,new=Inventory.objects.get_or_create(variant=variant,defaults={'name':product.name+' '+color,'category':'repuesto','minimum':minimum,'location':'Estante A1'})
                     if new and qty:
-                        move(item.pk,accounts['Administrador'],kind='entry',quantity=qty,reason='Saldo inicial ficticio',operation=uuid4(),supplier=supplier,unit_cost=5000)
+                        move(item.pk,accounts['Administrador'],kind='entry',quantity=qty,reason='Saldo inicial de inventario',operation=uuid4(),supplier=supplier,unit_cost=5000)
                         if code=='DISP':
-                            move(item.pk,accounts['Administrador'],kind='exit',quantity=1,reason='Salida ficticia por muestra',operation=uuid4())
+                            move(item.pk,accounts['Administrador'],kind='exit',quantity=1,reason='Salida de inventario',operation=uuid4())
             product=Product.objects.get(sku='DEMO-COM-DISP')
             from django.conf import settings
             factory=APIRequestFactory(HTTP_HOST=settings.ALLOWED_HOSTS[0],HTTP_X_FORWARDED_PROTO='https')
@@ -88,25 +89,19 @@ class Command(BaseCommand):
                     raise CommandError(f'No se completó la demostración de {path}: {result.status_code}')
                 return result.data
             for state in ('pending','submitted','approved','rejected'):
-                note='DEMO COMERCIAL · '+state
-                if Quote.objects.filter(notes=note,client=person).exists():
+                note=PAYMENT_NOTES[state]
+                if Quote.objects.filter(notes__in=[note, 'DEMO COMERCIAL · '+state],client=person).exists():
                     continue
                 quote=Quote.objects.create(client=person,product_type='particular',category='convenio',agreement=agreement,amount=10000,approved=True,
-                    notes=note,characteristics={'frame':'Accesorio ficticio','crystal':'No corresponde','focus':'monofocal'})
+                    notes=note,characteristics={'frame':'Accesorio','crystal':'No corresponde','focus':'monofocal'})
                 QuoteLine.objects.create(quote=quote,product=product,product_name=product.name,variant='Negro',quantity=1,unit_price=10000)
                 payment=invoke(confirm_payment,accounts['Vendedor'],'/api/quotes/confirm-payment/',{'confirmed':True},pk=quote.pk)
                 if state!='pending':
-                    image=Image.new('RGB',(640,240),'white')
-                    draw=ImageDraw.Draw(image)
-                    draw.text((24,25),'COMPROBANTE FICTICIO - SIN TRANSFERENCIA REAL',fill='black')
-                    draw.text((24,75),'DEMOSTRACION ACADEMICA - '+state,fill='black')
-                    buffer=BytesIO()
-                    image.save(buffer,'PNG')
                     submitted=invoke(submit_voucher,customer,'/api/payments/voucher/',{'declared_amount':payment['amount'],
-                        'file':SimpleUploadedFile('comprobante-demo.png',buffer.getvalue(),content_type='image/png')},format='multipart',pk=payment['id'])
+                        'file':SimpleUploadedFile('comprobante.png',reference_png('comprobante'),content_type='image/png')},format='multipart',pk=payment['id'])
                     if state in ('approved','rejected'):
                         invoke(review_payment,accounts['Vendedor'],'/api/payments/review/',{'state':state,'expected_state':'submitted',
-                            'voucher':submitted['vouchers'][-1]['id'],'bank_checked':True,'observations':'Revisión ficticia preparada para demostración académica.'},pk=payment['id'])
+                            'voucher':submitted['vouchers'][-1]['id'],'bank_checked':True,'observations':'Revisión registrada sin movimiento de fondos.'},pk=payment['id'])
         private.parent.mkdir(parents=True,exist_ok=True)
         private.write_text(json.dumps(values,ensure_ascii=False,indent=2),encoding='utf-8')
         try:

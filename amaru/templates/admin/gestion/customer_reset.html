@@ -1,7 +1,7 @@
 {% extends 'admin/base_site.html' %}
 {% block content %}
 <h1>Recuperación de contraseña de cliente</h1>
-<p>{{ client.name }}</p>
+<p>{{ client.display_name }}</p>
 {% if link %}
 <label for="recovery-link">Enlace privado válido por una hora</label>
 <p><input id="recovery-link" size="66" readonly value="{{ link }}"></p>

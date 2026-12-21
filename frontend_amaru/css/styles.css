@@ -1,4 +1,4 @@
-/* Identidad visual propia. Todas las pantallas son propuestas con datos DEMO. */
+/* Identidad visual de Óptica Amaru. */
 :root {
   --amaru-salmon: #ff7e70;
   --amaru-ink: #35282a;
@@ -52,8 +52,6 @@ nav { display: grid; gap: 5px; }
 .breadcrumb { font-size: 12px; color: var(--muted); }
 .breadcrumb span { color: var(--ink); margin-left: 10px; }
 .top-actions { display: flex; align-items: center; gap: 18px; }
-.demo-tag { display: inline-flex; align-items: center; gap: 7px; color: var(--orange-dark); background: #fff8f2; border: 1px solid #ffe2cc; border-radius: 5px; font-size: 10px; letter-spacing: .8px; font-weight: 700; padding: 4px 8px; white-space: nowrap; }
-.demo-tag::before { content: ''; width: 5px; height: 5px; background: var(--orange); border-radius: 50%; }
 .avatar { width: 35px; height: 35px; background: #f3ede6; color: #84654a; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; }
 .profile { display: flex; align-items: center; gap: 10px; }
 .profile strong, .profile small { display: block; line-height: 1.5; }
@@ -225,7 +223,6 @@ dialog::backdrop { background: #26303e65; }
   .topbar { padding: 0 16px; gap: 10px; }
   .top-actions { gap: 10px; }
   .profile div:last-child { display: none; }
-  .demo-tag { font-size: 9px; }
   h1 { font-size: 25px; }
   .page-heading { flex-direction: column; align-items: flex-start; gap: 15px; }
   .page-heading > .button { width: 100%; }
