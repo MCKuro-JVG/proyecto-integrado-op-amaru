@@ -295,7 +295,7 @@ class ReceiptSerializer(serializers.ModelSerializer):
 class AuditSerializer(serializers.ModelSerializer):
     class Meta:
         model=Audit
-        fields=['id','actor','action','model','record_id','at']
+        fields=['id','actor','action','action_display','model','record_id','at']
 
 
 class InventorySerializer(DisplaySerializer):

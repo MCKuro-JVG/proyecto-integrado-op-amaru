@@ -523,7 +523,7 @@ async function agreementCodeDialog(id, historyPage=1){
  dialog('Código de convenio',note(esc(agreement.name))+
   form('agreement-code','<input type="hidden" name="id" value="'+esc(id)+'">'+select('operation','Acción',actions)+
   check('confirmed','Confirmo el cambio. Regenerar o revocar invalida el QR anterior.'),'Aplicar cambio')+
-  panel('Bitácora del código',table(['Fecha','Movimiento'],history.results.map(event=>[esc(date(event.at)),esc(event.action)]))+
+  panel('Bitácora del código',table(['Fecha','Movimiento'],history.results.map(event=>[esc(date(event.at)),esc(event.action_display||event.action)]))+
   (history.previous?btn('← Anterior','agreement-code-history',id+':'+(historyPage-1)):'')+
   (history.next?btn('Siguiente →','agreement-code-history',id+':'+(historyPage+1)):'')+
   (has('view_inquiry')?link('Ver solicitudes del convenio','solicitudes.html?verification=all&agreement='+id):'')));
