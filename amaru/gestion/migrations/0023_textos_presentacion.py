@@ -3,6 +3,29 @@
 from django.db import migrations, models
 
 
+PREVIOUS_TERMS = 'DEMO ACADÉMICO: Las condiciones comerciales, plazos y exclusiones de garantía deben ser confirmados por Ópticas Amaru. Este comprobante registra la recepción del producto. Las solicitudes de garantía se ingresan para evaluación del taller. No se establece una cobertura comercial definitiva en este prototipo.'
+CURRENT_TERMS = 'Este comprobante registra la recepción del producto. El taller evaluará las solicitudes de garantía. Ópticas Amaru debe confirmar las condiciones, los plazos y las exclusiones aplicables. Este documento no establece una cobertura comercial definitiva.'
+
+
+def replace_default(apps, schema_editor, original, replacement):
+    # 0005 crea la configuración incluso en una instalación nueva. AlterField
+    # por sí solo no cambia esa fila. Comparamos en Python para respetar la
+    # escritura exacta incluso cuando MariaDB ignora mayúsculas y tildes.
+    config = apps.get_model('gestion', 'SiteConfiguration')
+    rows = config.objects.using(schema_editor.connection.alias).filter(pk=1)
+    current = rows.select_for_update().values_list('warranty_terms', flat=True).first()
+    if current == original:
+        rows.update(warranty_terms=replacement)
+
+
+def forward(apps, schema_editor):
+    replace_default(apps, schema_editor, PREVIOUS_TERMS, CURRENT_TERMS)
+
+
+def backward(apps, schema_editor):
+    replace_default(apps, schema_editor, CURRENT_TERMS, PREVIOUS_TERMS)
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -18,7 +41,7 @@ class Migration(migrations.Migration):
         migrations.AlterField(
             model_name='siteconfiguration',
             name='warranty_terms',
-            field=models.TextField(default='Este comprobante registra la recepción del producto. El taller evaluará las solicitudes de garantía. Ópticas Amaru debe confirmar las condiciones, los plazos y las exclusiones aplicables. Este documento no establece una cobertura comercial definitiva.', verbose_name='condiciones de garantía'),
+            field=models.TextField(default=CURRENT_TERMS, verbose_name='condiciones de garantía'),
         ),
         migrations.AlterField(
             model_name='transferconfiguration',
@@ -45,4 +68,5 @@ class Migration(migrations.Migration):
             name='recipient',
             field=models.CharField(default='Ópticas Amaru', max_length=180, verbose_name='titular de la cuenta'),
         ),
+        migrations.RunPython(forward, backward, atomic=True),
     ]

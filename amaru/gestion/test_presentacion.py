@@ -46,6 +46,28 @@ class PresentationTests(TestCase):
         call_command('actualizar_textos', *args, stdout=output)
         return output.getvalue()
 
+    def test_warranty_migration_preserves_custom_terms(self):
+        from importlib import import_module
+        from django.apps import apps
+        from django.db import connection
+
+        migration = import_module('gestion.migrations.0023_textos_presentacion')
+        config, _ = SiteConfiguration.objects.update_or_create(
+            pk=1, defaults={'warranty_terms': migration.PREVIOUS_TERMS})
+        editor = connection.schema_editor(atomic=False)
+        migration.forward(apps, editor)
+        config.refresh_from_db()
+        self.assertEqual(config.warranty_terms, SiteConfiguration().warranty_terms)
+        migration.backward(apps, editor)
+        config.refresh_from_db()
+        self.assertEqual(config.warranty_terms, migration.PREVIOUS_TERMS)
+        custom = 'Condiciones particulares de la óptica'
+        SiteConfiguration.objects.filter(pk=1).update(warranty_terms=custom)
+        migration.forward(apps, editor)
+        migration.backward(apps, editor)
+        config.refresh_from_db()
+        self.assertEqual(config.warranty_terms, custom)
+
     def test_update_is_scoped_reversible_and_repeatable(self):
         old = next(fields['warranty_terms'][0] for model, _, fields in rules() if model == SiteConfiguration)
         config = SiteConfiguration.objects.create(warranty_terms=old)
