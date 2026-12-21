@@ -12,6 +12,7 @@ from django.core import signing
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction, IntegrityError
 from django.db.models import Exists, F, OuterRef, Q
+from .initial_documents import reference_response
 from django.http import HttpResponse, FileResponse
 from django.shortcuts import get_object_or_404, redirect
 from django.middleware.csrf import get_token
@@ -487,6 +488,10 @@ class Receipts(viewsets.ReadOnlyModelViewSet):
 def private_file(request,obj,file):
     if not file: return Response(status=404)
     audit(request.user,'Acceso a documento privado',obj)
+    if isinstance(obj, Prescription):
+        copy = reference_response(request, obj, 'receta', attachment=True)
+        if copy is not None:
+            return copy
     if settings.R2_ENABLED:
         response=Response({'url':file.url,'expires_in':settings.R2_URL_SECONDS})
     else: response=FileResponse(file.open('rb'),as_attachment=True,filename=Path(file.name).name)

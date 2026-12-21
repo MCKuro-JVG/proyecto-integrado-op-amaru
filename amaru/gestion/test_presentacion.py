@@ -110,3 +110,27 @@ class PresentationTests(TestCase):
                 self.run_update('--restaurar', backup)
             agreement.refresh_from_db()
             self.assertEqual(agreement.name, 'Nombre corregido en la óptica')
+
+    def test_reference_copy_depends_on_owner_and_unchanged_original(self):
+        from hashlib import sha256
+        from io import BytesIO
+        from unittest.mock import Mock, patch
+        from django.test import RequestFactory
+        from .initial_documents import reference_response, reference_png
+
+        original = b'archivo original de la carga inicial'
+        recipe = Mock()
+        recipe.file.name = 'recetas/1/archivo.png'
+        recipe.file.storage.open.side_effect = lambda *args: BytesIO(original)
+        recipe.client.user.username = 'cliente_demo'
+        request = RequestFactory().get('/', {'presentacion': '1'})
+        with patch('gestion.initial_documents.RECIPE', sha256(original).hexdigest()):
+            self.assertIsNone(reference_response(RequestFactory().get('/'), recipe, 'receta'))
+            copy = reference_response(request, recipe, 'receta')
+            self.assertEqual(b''.join(copy.streaming_content), reference_png('receta'))
+            self.assertIn('no-store', copy['Cache-Control'])
+            recipe.client.user.username = 'otra_persona'
+            self.assertIsNone(reference_response(request, recipe, 'receta'))
+            recipe.client.user.username = 'cliente_demo'
+            recipe.file.storage.open.side_effect = lambda *args: BytesIO(b'archivo distinto')
+            self.assertIsNone(reference_response(request, recipe, 'receta'))

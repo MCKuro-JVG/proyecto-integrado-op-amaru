@@ -1,5 +1,4 @@
 """Datos académicos repetibles. Las credenciales nuevas se escriben en una ruta privada explícita."""
-from io import BytesIO
 import json
 from pathlib import Path
 import secrets
@@ -8,7 +7,7 @@ from django.contrib.auth.models import Group, User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
-from PIL import Image, ImageDraw
+from gestion.initial_documents import reference_png
 from rest_framework.test import APIRequestFactory, force_authenticate
 from gestion.commercial import confirm_payment, review_payment, submit_voucher
 from gestion.models import (Agreement, AgreementBenefit, Brand, Client, Inquiry, Inventory, Product,
@@ -98,14 +97,8 @@ class Command(BaseCommand):
                 QuoteLine.objects.create(quote=quote,product=product,product_name=product.name,variant='Negro',quantity=1,unit_price=10000)
                 payment=invoke(confirm_payment,accounts['Vendedor'],'/api/quotes/confirm-payment/',{'confirmed':True},pk=quote.pk)
                 if state!='pending':
-                    image=Image.new('RGB',(640,240),'white')
-                    draw=ImageDraw.Draw(image)
-                    draw.text((24,25),'DOCUMENTO SIN VALIDEZ BANCARIA',fill='black')
-                    draw.text((24,75),'No acredita una transferencia de fondos.',fill='black')
-                    buffer=BytesIO()
-                    image.save(buffer,'PNG')
                     submitted=invoke(submit_voucher,customer,'/api/payments/voucher/',{'declared_amount':payment['amount'],
-                        'file':SimpleUploadedFile('comprobante.png',buffer.getvalue(),content_type='image/png')},format='multipart',pk=payment['id'])
+                        'file':SimpleUploadedFile('comprobante.png',reference_png('comprobante'),content_type='image/png')},format='multipart',pk=payment['id'])
                     if state in ('approved','rejected'):
                         invoke(review_payment,accounts['Vendedor'],'/api/payments/review/',{'state':state,'expected_state':'submitted',
                             'voucher':submitted['vouchers'][-1]['id'],'bank_checked':True,'observations':'Revisión registrada sin movimiento de fondos.'},pk=payment['id'])

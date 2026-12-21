@@ -1,9 +1,8 @@
 import secrets
 import json
-from io import BytesIO
 from datetime import date
 from pathlib import Path
-from PIL import Image
+from gestion.initial_documents import reference_png
 from django.core.management.base import BaseCommand
 from django.contrib.auth.models import User,Group,Permission
 from django.core.files.base import ContentFile
@@ -33,10 +32,7 @@ class Command(BaseCommand):
         actor=User.objects.get(username='personal_demo')
         if created:record_consent(c,actor);audit(actor,'Ficha de cliente creada',c)
         if not c.prescriptions.exists():
-            img=Image.new('RGB',(900,500),'white');from PIL import ImageDraw
-            draw=ImageDraw.Draw(img);draw.text((40,40),'REFERENCIA DE RECETA - SIN VALIDEZ CLINICA',fill='black')
-            b=BytesIO();img.save(b,format='PNG')
-            p=Prescription(client=c,issued_on=timezone.localdate(),actor=actor);p.file.save('referencia-receta.png',ContentFile(b.getvalue()));audit(actor,'Referencia de receta cargada',p)
+            p=Prescription(client=c,issued_on=timezone.localdate(),actor=actor);p.file.save('referencia-receta.png',ContentFile(reference_png('receta')));audit(actor,'Referencia de receta cargada',p)
         Inventory.objects.get_or_create(name='Armazón de seguridad',defaults={'category':'seguridad','quantity':10})
         Inventory.objects.get_or_create(name='Repuesto varilla',defaults={'category':'repuesto','quantity':5})
         for sku, category in [('DEMO-PARTICULAR', 'armazon'), ('DEMO-SEGURIDAD', 'seguridad'), ('DEMO-CRISTAL', 'cristal')]:

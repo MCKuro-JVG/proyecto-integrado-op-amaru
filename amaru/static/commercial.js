@@ -32,7 +32,7 @@ window.AmaruCommercial=function(ctx){
   return panel('Mis compras y pagos',note('El comprobante se revisa antes de aprobar el pago. Puedes retomar aquí un pago iniciado desde el carrito.')+
    table(['Folio / Productos','Fecha','Total','Estado del pedido','Estado del pago','Observaciones','Acciones'],data.results.map(p=>[
     esc(p.folio)+'<br>'+p.items.map(i=>esc(itemLabel(i.name))+' × '+i.quantity).join('<br>'),esc(date(p.created_at)),currency(p.amount),esc(p.order?p.order.folio+' · '+p.order.state:'Pendiente de aprobación del pago'),esc(p.state_label),esc(reviewLabel(p.history.at(-1)?.observations)||'Sin observaciones'),
-    link('Ver pago y comprobantes','carrito.html?pago='+p.id)+(p.vouchers.length?link('Descargar último comprobante',p.vouchers.at(-1).url):'')]))+
+    link('Ver pago y comprobantes','carrito.html?pago='+p.id)+(p.vouchers.length?link('Descargar último comprobante',p.vouchers.at(-1).url+'?presentacion=1'):'')]))+
    (data.next?link('Ver todos mis pagos','pagos.html'):''));
  }
  const options=rows=>rows.map(r=>[r.id,r.name]);
@@ -168,7 +168,7 @@ window.AmaruCommercial=function(ctx){
       esc(date(p.created_at)),currency(p.amount),esc(p.order?.state||'Pendiente de aprobación'),
       esc(p.state_label),esc(reviewLabel(p.history.at(-1)?.observations)||'—'),
       link('Ver pago y comprobantes','carrito.html?pago='+p.id)+
-       (p.vouchers.length?link('Descargar último comprobante',p.vouchers.at(-1).url):'')])) )+pages(data);
+       (p.vouchers.length?link('Descargar último comprobante',p.vouchers.at(-1).url+'?presentacion=1'):'')])) )+pages(data);
    return;
   }
   screen.innerHTML=head(has('view_transferpayment')?'Pagos y comprobantes':'Mis pagos','Las transferencias bancarias no están habilitadas.')+
@@ -216,8 +216,8 @@ window.AmaruCommercial=function(ctx){
    note(p.order?p.order.folio+' · '+p.order.state:'Pendiente de aprobación del pago y creación de la orden.'));
   if(p.vouchers.length)body+=panel('Comprobantes',table(['Fecha','Monto declarado','Archivo privado'],p.vouchers.map(v=>[
    esc(date(v.created_at)),currency(v.declared_amount),actionBar(
-    '<a class="button soft" target="_blank" rel="noopener noreferrer" href="'+esc(v.url+'?vista=1')+'">Ver comprobante</a>'+
-    link('Descargar comprobante',v.url))])));
+    '<a class="button soft" target="_blank" rel="noopener noreferrer" href="'+esc(v.url+'?vista=1&presentacion=1')+'">Ver comprobante</a>'+
+    link('Descargar comprobante',v.url+'?presentacion=1'))])));
   if(has('change_transferpayment')&&p.vouchers.length&&!['approved','cancelled'].includes(p.state))body+=actionBar(btn('Aprobar pago','commerce-review-choice','approved')+btn('Rechazar pago','commerce-review-choice','rejected')+btn('Solicitar nuevo comprobante','commerce-review-choice','rejected'));
   if(has('change_transferpayment')&&!['approved','cancelled'].includes(p.state))body+=panel('Revisión autorizada',note('Revisa el monto y el comprobante. Este registro no acredita una transferencia bancaria.')+
    form('commerce-review',hidden('id',id)+hidden('expected_state',p.state)+hidden('voucher',p.vouchers.at(-1)?.id||'')+

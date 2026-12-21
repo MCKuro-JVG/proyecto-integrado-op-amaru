@@ -6,6 +6,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied,ValidationError
 from django.db import transaction,IntegrityError
 from django.db.models import Q
+from .initial_documents import reference_response
 from django.http import FileResponse,HttpResponse
 from django.conf import settings
 from django.core.cache import cache
@@ -237,6 +238,10 @@ def file_view(request,kind,pk):
         obj=get_object_or_404(Receipt,pk=pk);own(request,obj.order.client);file=obj.pdf if kind=='pdf' else obj.signature
     if not file:raise PermissionDenied
     audit(request.user,'Acceso a documento privado',obj)
+    if kind == 'receta':
+        copy = reference_response(request, obj, kind)
+        if copy is not None:
+            return copy
     response=FileResponse(file.open('rb'),as_attachment=kind=='pdf',filename=file.name.split('/')[-1]);response['Cache-Control']='private, no-store'
     return response
 @allowed('gestion.view_request')

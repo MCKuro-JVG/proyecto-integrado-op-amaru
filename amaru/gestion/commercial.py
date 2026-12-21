@@ -8,6 +8,7 @@ from pathlib import Path
 from django.core.exceptions import ValidationError as ModelValidationError
 from django.db import transaction
 from django.db.models import Q, Sum
+from .initial_documents import reference_response
 from django.http import FileResponse, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -613,8 +614,10 @@ def voucher_file(request, pk):
     suffix = Path(voucher.file.name).suffix.lower()
     content_type = {'.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg'}[suffix]
     preview = request.query_params.get('vista') == '1'
-    response = FileResponse(voucher.file.open('rb'), as_attachment=not preview,
-                            filename='comprobante-de-pago'+suffix, content_type=content_type)
+    response = reference_response(request, voucher, 'comprobante', attachment=not preview)
+    if response is None:
+        response = FileResponse(voucher.file.open('rb'), as_attachment=not preview,
+                                filename='comprobante-de-pago'+suffix, content_type=content_type)
     response['Cache-Control'] = 'private, no-store'
     response['X-Content-Type-Options'] = 'nosniff'
     response['Referrer-Policy'] = 'no-referrer'
