@@ -1,4 +1,4 @@
-"""Sirve el HTML y CSS existentes con el cliente de la API en vez del motor DEMO."""
+"""Sirve la interfaz con el cliente de la API en lugar del almacenamiento local."""
 import os
 import re
 from django.conf import settings
@@ -43,15 +43,11 @@ def interface(request,page='index.html'):
         '<link rel="stylesheet" href="/static/session_context.css?v=f448fa689efb">'
         '<script src="/static/session_context.js?v=61d107628c5c" defer></script></head>')
     html=html.replace('</head>','<script src="/static/organization_qr.js?v=d096540c4a8f" defer></script></head>')
-    html=html.replace('</head>','<script src="/static/commercial.js?v=ebbc6991570c" defer></script></head>')
+    html=html.replace('</head>','<script src="/static/commercial.js?v=f5dd5d4562f4" defer></script></head>')
     html=html.replace('</head>','<script src="/static/password_visibility.js" defer></script></head>')
-    html=html.replace('</head>','<link rel="stylesheet" href="/static/attention.css?v=515c69e71a50">'+'<script src="/static/server.js?v=38a0b42b9f1e" defer></script></head>')
+    html=html.replace('</head>','<link rel="stylesheet" href="/static/attention.css?v=515c69e71a50">'+'<script src="/static/server.js?v=5d298e762e8c" defer></script></head>')
     html=re.sub(r'(href|src)="((?:css|img|js)/)',r'\1="/static/interfaz/\2',html)
-    html=re.sub(r'<div class="demo-banner">.*?</div>','<div class="demo-banner">APLICACIÓN ACADÉMICA · Datos en el servidor · Sin envíos de correo o mensajes · Use datos ficticios</div>',html)
     html=re.sub(r'bootstrap\.js\?v=[a-z0-9]+', 'bootstrap.js?v=async1', html)
-    html=html.replace('Personal · DEMO ↗','Acceso del personal ↗')
-    html=html.replace('Datos ficticios guardados solo en este navegador. El acceso DEMO no es autenticación.',
-                      'Usa datos ficticios. La aplicación guarda los registros en el servidor.')
     if 'id="public-nav"' in html and not getattr(settings, 'ATTENTION_PUBLIC_ONLY', False):
         # El cliente comparte la misma navegación en pagos, pedidos y catálogo.
         items = [('index.html', 'Inicio'), ('consulta.html', 'Mis pedidos'), ('carrito.html', 'Carrito'),
@@ -62,11 +58,6 @@ def interface(request,page='index.html'):
         html = re.sub(r'(<nav id="public-nav"[^>]*>).*?(</nav>)', lambda match: match[1]+links+match[2], html, count=1, flags=re.DOTALL)
         html = re.sub(r'<a class="staff-entry"[^>]*>.*?</a>', '', html, count=1, flags=re.DOTALL)
         html = html.replace('</header>', '<div data-account-nav><a class="button primary" href="/app/consulta.html?vista=acceso">Iniciar sesión</a></div></header>', 1)
-        html = re.sub(r'<div class="demo-banner">.*?</div>', '', html, count=1)
-        html = html.replace('Puedes reintentar sin borrar los datos de la demostración.', 'Puedes volver a intentar.')
-        html = html.replace('Activa JavaScript para utilizar este prototipo interactivo.', 'Activa JavaScript para utilizar esta página.')
-        html = re.sub(r'<footer class="public-footer">.*?</footer>', '<footer class="public-footer">Ópticas Amaru · Atención en línea</footer>', html)
-    html=html.replace('Ópticas Amaru · Prototipo académico independiente · Sin reservas ni mensajes reales','Ópticas Amaru · Atención en línea · Aplicación académica')
     response=HttpResponse(html)
     response['Cache-Control']='no-store'
     return response

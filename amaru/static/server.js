@@ -100,7 +100,7 @@ function renderPrivacy(){
  screen.innerHTML=head('Política de privacidad del registro')+panel('Uso de los datos',
   '<p>Ópticas Amaru usa tu nombre, RUT y datos de contacto para gestionar tu cuenta. Vincular una ficha anterior requiere verificar la identidad de su titular.</p>'+
   '<p>Las solicitudes de registro son privadas. La contraseña se guarda mediante un hash y no puede consultarse desde el sistema. La autorización de promociones es opcional y no condiciona la creación de la cuenta.</p>'+
-  '<p>Para revisar, corregir o retirar los datos de la cuenta, solicita ayuda al personal autorizado de la óptica. Esta es una demostración académica: usa solo datos ficticios y no ingreses antecedentes clínicos reales.</p>'+
+  '<p>Para revisar, corregir o retirar los datos de la cuenta, solicita ayuda al personal autorizado de la óptica. No ingreses antecedentes clínicos en el formulario de registro.</p>'+
   link('Volver al registro','registro.html'));
 }
 async function renderMyAccount(){
@@ -350,13 +350,23 @@ function catalogCard(product, featured=false){
  return `<article class="store-product"><a class="store-product-media" href="${details}" aria-label="Ver ${esc(title)}">
   <img width="440" height="440" loading="lazy" decoding="async" src="${esc(image)}" alt="${esc(product.image_url?title:'Imagen ilustrativa de la categoría')}">
   ${product.image_url?'':'<small>Imagen ilustrativa</small>'}</a><div class="store-product-content">
-  <p class="store-product-category">${esc([product.sku,product.brand_name,product.model_name].filter(Boolean).join(' · '))}</p>
+  <p class="store-product-category">${esc([product.display_sku||product.sku,product.brand_name,product.model_name].filter(Boolean).join(' · '))}</p>
   <h3><a href="${details}">${esc(title)}</a></h3>${catalogPrice(product)}
-  <div class="store-tags"><span class="store-tag ${product.availability==='out'?'store-tag-muted':''}">${availability}</span>${sampleProduct(product)?'<span class="store-tag store-tag-muted">Artículo de muestra</span>':''}${product.requires_prescription&&!session.academic_checkout_without_prescription?'<span class="store-tag store-tag-muted">Requiere receta</span>':''}</div>
+  <div class="store-tags"><span class="store-tag ${product.availability==='out'?'store-tag-muted':''}">${availability}</span>${product.requires_prescription&&!session.academic_checkout_without_prescription?'<span class="store-tag store-tag-muted">Requiere receta</span>':''}</div>
   <div class="actions">${link('Ver detalles',details)}${!featured?(product.availability==='available'?link('Agregar al carrito',details+'#seleccion'):'<button class="button soft" type="button" disabled>Agregar al carrito</button>'):''}</div></div></article>`;
 }
-function sampleProduct(product){return product?.sku?.startsWith('DEMO-');}
-function productTitle(product){return sampleProduct(product)?product.name.replace(/^DEMO\s*·\s*/u,''):product?.name||'Producto no disponible';}
+function securityModelLabel(value){return value==='DEMO Seguridad'?'Seguridad':value==='DEMO Full Face'?'Clip Full Face':value;}
+function productSummary(fields){
+ return Object.entries(fields).map(([key,value])=>{
+  if(key==='security_model')return securityModelLabel(value);
+  if(key==='frame'&&value==='Accesorio ficticio')return 'Accesorio';
+  return value;
+ }).join(' · ');
+}
+function productTitle(product){
+ const name=product?.name||'Producto no disponible';
+ return product?.sku?.startsWith('DEMO-')?name.replace(/^DEMO\s*·\s*/u,''):name;
+}
 function stockLabel(product){return {available:'Disponible',out:'Agotado'}[product.availability]||'Consultar en la óptica';}
 async function renderStorefront(){
  screen.classList.add('storefront');
@@ -409,7 +419,7 @@ async function renderCatalog(){
   <p>${esc(p.description)}</p><dl><dt>Categoría</dt><dd>${esc(p.stock_category_name||categories.find(([value])=>value===p.category)?.[1]||p.category)}</dd>
   <dt>Tipo, cristal y color</dt><dd>${esc([p.lens_type,p.crystal,p.color].filter(Boolean).join(' · ')||'Por definir')}</dd>
   <dt>Tratamientos</dt><dd>${esc(p.treatments||'Por definir')}</dd></dl>
-  ${p.reference_price!==null?`<p>Referencia académica: ${currency(p.reference_price)}</p>`:''}
+  ${p.reference_price!==null?`<p>Precio de referencia: ${currency(p.reference_price)}</p>`:''}
   <p>${p.active?'Visible en el catálogo':'Producto desactivado'}</p>`+
   (manage?(has('change_product')?btn('Editar producto','product-edit',p.id):''):link('Ver producto','producto.html?id='+p.id)+link('Consultar','formulario_remoto.html?tipo=contacto'))));
  screen.innerHTML=head(manage?'Administración de catálogo':mining?'Catálogo de lentes mineros':'Catálogo')+
@@ -435,7 +445,7 @@ async function productRequestForm(id){
 async function productForm(id){
  const [p,brands,models,dynamicCategories]=await Promise.all([id?api('catalog-management/'+id+'/'):Promise.resolve({}),api('brands/'),api('product-models/'),api('stock-categories/')]);
  dialog(id?'Editar producto':'Nuevo producto',form('product',
-  `<input type="hidden" name="id" value="${esc(id||'')}">`+input('sku','Código del producto','text',p.sku,id?'readonly':'required maxlength="60" placeholder="ARM-001"')+
+  `<input type="hidden" name="id" value="${esc(id||'')}">`+input('sku','Código del producto','text',p.display_sku||p.sku,id?'disabled':'required maxlength="60" placeholder="ARM-001"')+
   input('name','Nombre','text',p.name)+select('category','Categoría',categories,p.category)+area('description','Descripción',p.description)+
   input('variants','Variantes separadas por coma','text',(p.variants||[]).join(', '),'maxlength="1600"')+input('lens_type','Tipo de lente','text',p.lens_type,'')+input('crystal','Cristal','text',p.crystal,'')+
   input('treatments','Tratamientos','text',p.treatments,'')+input('color','Color','text',p.color,'')+
@@ -583,11 +593,11 @@ async function renderProduct(){
   (option.available_quantity>0?'':' · Agotado')]);
  const selected=[...options.values()];
  const variantLabel=selected.length&&selected.every(item=>item?.color&&!item.size)?'Color':selected.length&&selected.every(item=>item?.size&&!item.color)?'Tamaño':'Opción';
- const detailRows=[['Código',p.sku],['Marca',p.brand_name],['Modelo',p.model_name],['Material',p.material],
+ const detailRows=[['Código',p.display_sku||p.sku],['Marca',p.brand_name],['Modelo',p.model_name],['Material',p.material],
   ['Categoría',p.stock_category_name||categories.find(([value])=>value===p.category)?.[1]],['Color',p.color],
   ['Tipo de lente',p.lens_type],['Tipo de cristal',p.crystal],['Tratamientos',p.treatments],
-  ['Receta',p.requires_prescription?(session.academic_checkout_without_prescription?'Opcional en la demostración':'Requerida'):'']];
- screen.innerHTML='<nav class="product-breadcrumb" aria-label="Ubicación"><a href="catalogo.html'+(p.mining_only?'?scope=mining':'')+'">Catálogo</a></nav>'+head(productTitle(p),sampleProduct(p)?'Artículo de muestra':'')+
+  ['Receta',p.requires_prescription?(session.academic_checkout_without_prescription?'Opcional para esta compra':'Requerida'):'']];
+ screen.innerHTML='<nav class="product-breadcrumb" aria-label="Ubicación"><a href="catalogo.html'+(p.mining_only?'?scope=mining':'')+'">Catálogo</a></nav>'+head(productTitle(p))+
   '<section class="product-detail-grid"><figure><img class="catalog-detail-image" data-detail-photo width="440" height="440" alt=""><figcaption data-photo-caption></figcaption></figure><div>'+
   (p.description?'<p>'+esc(p.description)+'</p>':'')+catalogPrice(p)+'<dl class="product-specifications">'+
   detailRows.filter(([,value])=>value).map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')+
@@ -650,7 +660,7 @@ async function renderCart(){
   if(r.payment){location.replace('carrito.html?pago='+r.payment);return;}
   screen.innerHTML=head('Revisión previa al pago')+commercial.checkoutSteps(1)+
    note('Recibimos tu solicitud de cotización. Puedes consultar su estado aquí o en Mis pedidos.')+
-   note('Referencia: '+r.reference+' · Estado: '+r.state)+panel('Productos',table(['Producto','Variante','Cantidad'],r.items.map(i=>[esc(i.product_name),esc(i.variant||'Modelo único'),i.quantity])))+
+   note('Referencia: '+r.reference+' · Estado: '+r.state)+panel('Productos',table(['Producto','Variante','Cantidad'],r.items.map(i=>[esc(commercial.itemLabel(i.product_name)),esc(i.variant||'Modelo único'),i.quantity])))+
    btn('Comprobar si el pago está disponible','reload')+link('Mis pedidos','consulta.html')+link('Volver al carrito','carrito.html');return;
  }
  const items=readCart();
@@ -730,7 +740,7 @@ function cartTotals(quantity,subtotal,total,discount,benefit){
 }
 async function purchaseDetail(id){
  const purchase=await api('purchases/'+id+'/');
- const rows=purchase.items.map(i=>[esc(i.product_name),esc(i.variant||'Modelo único'),esc(i.quantity),i.unit_price==null?'Por cotizar':currency(i.unit_price)]);
+ const rows=purchase.items.map(i=>[esc(commercial.itemLabel(i.product_name)),esc(i.variant||'Modelo único'),esc(i.quantity),i.unit_price==null?'Por cotizar':currency(i.unit_price)]);
  let actions='';
  if(purchase.quote&&has('view_quote'))actions=btn('Abrir cotización','quote-detail',purchase.quote);
  else if(has('add_quote')&&has('view_quote')&&!['Cerrada','Cancelada'].includes(purchase.state)){
@@ -915,7 +925,7 @@ function mountAppointmentCalendar(form,calendar){
 async function showAttentionQR(){
  clearInterval(qrRefresh);
  const data=await api('attention-qr/');
- dialog('Formulario de atención — Ópticas Amaru',`<div class="attention-qr"><p>Escanea el código para reservar una hora disponible o contactar con la óptica.</p>${data.warning?note(data.warning):''}${data.scannable?`<img id="attention-qr" src="${esc(guard.resource('/api/attention-qr/?image=png&t='+Date.now()))}" alt="Código QR del formulario público de atención"><p class="qr-url">${esc(data.url)}</p><div class="actions">${btn('Copiar enlace','qr-copy',data.url)}${btn('Ampliar QR','qr-enlarge')}${link('Descargar QR','/api/attention-qr/?image=png&download=1')}${btn('Imprimir QR','qr-print')}</div>${data.staff_url?link('Solicitudes de la demostración',data.staff_url):''}`:''}</div>`);
+ dialog('Formulario de atención — Ópticas Amaru',`<div class="attention-qr"><p>Escanea el código para reservar una hora disponible o contactar con la óptica.</p>${data.warning?note(data.warning):''}${data.scannable?`<img id="attention-qr" src="${esc(guard.resource('/api/attention-qr/?image=png&t='+Date.now()))}" alt="Código QR del formulario público de atención"><p class="qr-url">${esc(data.url)}</p><div class="actions">${btn('Copiar enlace','qr-copy',data.url)}${btn('Ampliar QR','qr-enlarge')}${link('Descargar QR','/api/attention-qr/?image=png&download=1')}${btn('Imprimir QR','qr-print')}</div>${data.staff_url?link('Ver solicitudes en el panel local',data.staff_url):''}`:''}</div>`);
  qrRefresh=setInterval(async()=>{if(!document.getElementById('app-dialog')?.open||!document.querySelector('.attention-qr')){clearInterval(qrRefresh);return;}try{const next=await api('attention-qr/',{headers:{'X-Amaru-Background':'1'}});if(next.url!==data.url)await showAttentionQR();}catch(e){message(e.message);}},10000);
 }
 function printAttentionQR(){const img=document.getElementById('attention-qr');if(!img)return;const win=window.open('about:blank','_blank');if(!win)throw new Error('Permite abrir la ventana de impresión.');win.document.write('<!doctype html><title>QR — Ópticas Amaru</title><style>body{font:20px sans-serif;text-align:center}img{width:440px;max-width:90%}p{overflow-wrap:anywhere}</style><h1>Formulario de atención — Ópticas Amaru</h1><p>Escanea para dejar tu solicitud</p><img alt="QR" src="'+img.src+'"><p>'+esc(document.querySelector('.qr-url').textContent)+'</p>');win.document.close();win.onload=()=>win.print();}
@@ -935,7 +945,7 @@ async function renderStaffSummary(){
   (orders?panel('Pedidos recientes',ordersTable(orders.results)):'');
 }
 
-function ordersTable(rows,own=false){return table(['Orden','Cliente','Producto','Estado','Acción'],rows.map(o=>[esc(o.folio),esc(o.client_name),esc(Object.values(o.characteristics).join(' · ')),badge(o.status),`<div class="actions">${o.status==='Disponible para retiro'?(own?btn('Ver código de retiro','pickup-owner',o.id):link('Revisar retiro','recepcion.html?pedido='+o.id)):''}${!own&&!['Entregada','Cancelada'].includes(o.status)&&has('change_order')?btn('Actualizar','order-state',o.id)+btn('Cancelar orden','commerce-cancel-order',o.id):''}${o.status==='Entregada'?link('Documentos','documentos.html'):''}</div>`]));}
+function ordersTable(rows,own=false){return table(['Orden','Cliente','Producto','Estado','Acción'],rows.map(o=>[esc(o.folio),esc(o.client_name),esc(productSummary(o.characteristics)),badge(o.status),`<div class="actions">${o.status==='Disponible para retiro'?(own?btn('Ver código de retiro','pickup-owner',o.id):link('Revisar retiro','recepcion.html?pedido='+o.id)):''}${!own&&!['Entregada','Cancelada'].includes(o.status)&&has('change_order')?btn('Actualizar','order-state',o.id)+btn('Cancelar orden','commerce-cancel-order',o.id):''}${o.status==='Entregada'?link('Documentos','documentos.html'):''}</div>`]));}
 async function modulePage(){
  if(page==='cotizaciones'){await renderQuotes();return;}
  if(page==='solicitudes'){await renderIntake();return;}
@@ -1056,8 +1066,8 @@ async function renderQuotes(){
 
 async function quoteDetail(id){
  const q=await api('quotes/'+id+'/');
- const details=[['Cliente',q.client_name],['RUT',q.client_rut],['Fecha',quoteDate(q.created_at)],['Monto',currency(q.amount)],['Estado',quoteState(q)],['Convenio',q.agreement_name||'—'],['Observaciones',q.notes||'—']];
- const lines=q.lines.map(line=>[esc(line.name),esc(line.variant||'—'),esc(line.quantity),currency(line.unit_price)]);
+ const details=[['Cliente',q.client_name],['RUT',q.client_rut],['Fecha',quoteDate(q.created_at)],['Monto',currency(q.amount)],['Estado',quoteState(q)],['Convenio',q.agreement_name||'—'],['Observaciones',q.notes_display||q.notes||'—']];
+ const lines=q.lines.map(line=>[esc(commercial.itemLabel(line.name)),esc(line.variant||'—'),esc(line.quantity),currency(line.unit_price)]);
  const actions=(q.prescription&&has('view_prescription')?btn('Abrir receta privada','file','prescriptions/'+q.prescription+'/file/'):'')+
   (!q.converted&&!q.confirmed_at&&has('change_quote')?btn('Editar / aprobar','quote-edit',q.id):'')+
   (!q.converted&&q.approved&&!q.confirmed_at&&has('add_transferpayment')?btn('Confirmar monto y pago','commerce-confirm-payment',q.id):'')+
@@ -1079,7 +1089,7 @@ async function quoteForm(id){
    select('category','Modalidad',[['particular','Particular'],['convenio','Convenio']],q.category)+
    select('agreement','Convenio',[['','No corresponde'],...withCurrentOption(agreements.results.map(a=>[a.id,a.name]),q.agreement,q.agreement_name)],q.agreement)+
    select('product_type','Tipo de lentes',[['particular','Particular'],['seguridad','Seguridad']],q.product_type)+
-   input('frame','Armazón / modelo','text',q.characteristics.frame||q.characteristics.security_model||(q.lines?.length===1?q.lines[0].name:''))+
+   input('frame','Armazón / modelo','text',q.characteristics.frame||securityModelLabel(q.characteristics.security_model)||(q.lines?.length===1?commercial.itemLabel(q.lines[0].name):''))+
    input('crystal','Cristal / color','text',q.characteristics.crystal||q.characteristics.security_color||'')+
    select('focus','Enfoque',focusOptions,q.characteristics.focus||'')+
    input('amount','Monto CLP','number',q.amount||0,'required min="0" step="1"')+
@@ -1093,7 +1103,7 @@ async function warrantyForm(id){
 }
 async function delivery(orderId=params.get('pedido')){
  review=await api('orders/'+orderId+'/preview/');
- screen.innerHTML=head('Documento de entrega y conformidad','Revise los datos antes de aceptar. Firma electrónica simple; no avanzada.')+panel('Datos de entrega',`<dl><dt>Cliente</dt><dd>${esc(review.client)}</dd><dt>RUT</dt><dd>${esc(review.rut)}</dd><dt>Orden</dt><dd>${esc(review.order)}</dd><dt>Producto</dt><dd>${esc(Object.values(review.product).join(' · '))}</dd><dt>Estado</dt><dd>${esc(review.status)}</dd></dl><h3>Condiciones de garantía</h3><p style="white-space:pre-wrap">${esc(review.terms)}</p>`);
+ screen.innerHTML=head('Documento de entrega y conformidad','Revise los datos antes de aceptar. Firma electrónica simple; no avanzada.')+panel('Datos de entrega',`<dl><dt>Cliente</dt><dd>${esc(review.client)}</dd><dt>RUT</dt><dd>${esc(review.rut)}</dd><dt>Orden</dt><dd>${esc(review.order)}</dd><dt>Producto</dt><dd>${esc(productSummary(review.product))}</dd><dt>Estado</dt><dd>${esc(review.status)}</dd></dl><h3>Condiciones de garantía</h3><p style="white-space:pre-wrap">${esc(review.terms)}</p>`);
  if(review.status!=='Disponible para retiro'){screen.innerHTML+=note('Esta orden no está disponible para retiro.');return;}
  if(has('add_receipt')&&has('view_order')){
   screen.innerHTML+=panel('Código de retiro',link('Validar retiro de lentes','retiro.html')+
@@ -1554,7 +1564,9 @@ function accountRoleName(){
 }
 
 function identityLabel(){
- return '<span class="session-identity"><strong>'+esc(session.display_name)+'</strong><small>'+esc(accountRoleName())+'</small></span>';
+ const role=accountRoleName();
+ return '<span class="session-identity"><strong>'+esc(session.display_name)+'</strong>'+
+  (role&&role!==session.display_name?'<small>'+esc(role)+'</small>':'')+'</span>';
 }
 
 function workAccountLinks(){
@@ -1637,6 +1649,6 @@ function showPublicAccount(){
  const top=document.querySelector('.topbar');
  if(session.authenticated)top?.insertAdjacentHTML('beforeend',identityLabel()+(session.union||session.representative?link('Acceso de representantes','representante.html'):'')+
   (session.mining?link('Lentes mineros','catalogo.html?scope=mining'):'')+btn('Cerrar sesión','logout'));
- document.querySelectorAll('.demo-tag').forEach(n=>n.textContent='DATOS DEL SERVIDOR');await render();document.dispatchEvent(new Event('amaru-rendered'));
+ await render();document.dispatchEvent(new Event('amaru-rendered'));
 }catch(e){error(e);}finally{delete document.documentElement.dataset.amaruStarting;document.documentElement.dataset.amaruReady='true';}})();
 })();

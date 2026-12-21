@@ -134,7 +134,7 @@ def _accept_receipt_atomic(order_id,user,accepted,signature,attempt,terms,expect
     story += [Paragraph('Condiciones de garantía aceptadas',styles['Heading2']),Paragraph(escape(receipt.terms).replace('\n','<br/>'),styles['BodyText'])]
     story += [Spacer(1,10),Paragraph('Observaciones: '+escape(receipt.observations),styles['BodyText']),Spacer(1,10),Paragraph('Firma electrónica simple. No corresponde a firma electrónica avanzada.',styles['BodyText'])]
     if content: story += [Spacer(1,14),PDFImage(BytesIO(content),width=240,height=100)]
-    SimpleDocTemplate(buffer,pagesize=A4,rightMargin=45,leftMargin=45,topMargin=45,bottomMargin=45).build(story)
+    SimpleDocTemplate(buffer,title='Comprobante de recepción conforme',author='Ópticas Amaru',pagesize=A4,rightMargin=45,leftMargin=45,topMargin=45,bottomMargin=45).build(story)
     receipt.pdf.save(Path(attempt.pdf_key).name,ContentFile(buffer.getvalue()))
     if receipt.pdf.name!=attempt.pdf_key:raise ValidationError('Colisión de archivo; reintente la entrega.')
     receipt.sha256=hashlib.sha256(buffer.getvalue()).hexdigest();receipt.save()

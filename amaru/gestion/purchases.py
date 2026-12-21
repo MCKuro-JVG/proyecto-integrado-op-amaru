@@ -73,7 +73,7 @@ def checkout_payment(request):
     form.is_valid(raise_exception=True)
     values = form.validated_data
     if not values['confirmed'] or not values['contact_authorized'] or values['mode'] != 'compra':
-        raise ValidationError('Confirma la selección, el total y el contacto antes de continuar al pago académico.')
+        raise ValidationError('Confirma la selección, el total y el contacto antes de continuar al pago.')
     row, created = register(client, request.user, values, payment=True)
     if row.purchase_quote_id:
         quote = Quote.objects.select_for_update().get(pk=row.purchase_quote_id)
@@ -85,7 +85,7 @@ def checkout_payment(request):
     else:
         quote = build_quote(row, request.user, approved=True)
         payment = create_payment(quote, request.user, expected_amount=values['expected_amount'])
-        audit(request.user, 'Checkout académico confirmado desde el carrito', row)
+        audit(request.user, 'Compra confirmada desde el carrito', row)
     return private({'purchase': row.pk, 'payment': payment_summary(payment), 'created': created}, status=201 if created else 200)
 
 

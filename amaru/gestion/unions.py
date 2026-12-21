@@ -26,7 +26,7 @@ from .services import audit
 from .validators import normalize_rut, validate_document
 
 ADMIN_PERMISSION = 'gestion.change_union'
-ACCEPTANCE = 'Acepto expresamente esta versión del convenio en la demostración académica.'
+ACCEPTANCE = 'Acepto esta versión del convenio para su revisión. La activación queda pendiente de la administración.'
 
 
 def private(data, status=200):
@@ -308,7 +308,7 @@ def sign_document(request):
     document.organization_name = union.agreement.name
     document.acceptance = ACCEPTANCE
     document.save(update_fields=['signed_by', 'signed_at', 'signer_name', 'organization_name', 'acceptance'])
-    audit(request.user, 'Aceptación electrónica simple del convenio académico', document)
+    audit(request.user, 'Aceptación electrónica simple del convenio', document)
     return private(summary(union))
 
 

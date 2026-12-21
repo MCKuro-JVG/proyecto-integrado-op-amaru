@@ -7,6 +7,7 @@ from django.db import transaction
 
 from gestion.models import Inventory, Product, ProductVariant
 from gestion.stock import move
+from gestion.initial_texts import PRODUCTS
 
 
 class Command(BaseCommand):
@@ -22,18 +23,19 @@ class Command(BaseCommand):
         if not actor or not actor.has_perm('gestion.add_stockmovement'):
             raise CommandError('Se requiere un usuario autorizado para registrar movimientos de stock.')
         fixtures = (
-            ('DEMO-PART-PAGO', 'DEMO · Lentes particulares Niebla', 'Carey', 19990, False),
-            ('DEMO-PART-RECETA', 'DEMO · Armazón particular Trébol', 'Negro', 24990, True),
+            ('DEMO-PART-PAGO', 'Carey', 19990, False),
+            ('DEMO-PART-RECETA', 'Negro', 24990, True),
         )
-        for sku, name, color, price, recipe in fixtures:
+        for sku, color, price, recipe in fixtures:
+            name, description = PRODUCTS[sku]
             product, created = Product.objects.get_or_create(sku=sku, defaults={
                 'name': name, 'category': 'armazon', 'color': color, 'variants': [color],
-                'description': 'Producto ficticio para demostración académica. Sin venta comercial.',
+                'description': description,
                 'reference_price': price, 'direct_checkout': not recipe, 'requires_prescription': recipe,
             })
             if not created:
                 continue
             variant = ProductVariant.objects.create(product=product, label=color, sku=f'{sku}-01', color=color)
             item = Inventory.objects.create(variant=variant, name=name, category='armazon', minimum=2)
-            move(item.pk, actor, kind='entry', quantity=15, reason='Stock ficticio para demostración académica', operation=uuid4())
+            move(item.pk, actor, kind='entry', quantity=15, reason='Saldo inicial de inventario', operation=uuid4())
             self.stdout.write(self.style.SUCCESS(f'{sku}: armazón ficticio creado.'))

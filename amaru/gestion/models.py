@@ -6,6 +6,7 @@ from django.conf import settings
 from django.utils import timezone
 from .validators import validate_rut,validate_document,normalize_rut
 from .storage import private_storage, public_storage
+from .presentation import LEGACY_ACTIONS, display_notes, display_sku, security_label
 
 ENTRY_ORIGINS = [('web', 'Sitio web'), ('qr_general', 'QR de atención general'),
     ('qr_worker', 'Registro mediante QR'), ('qr_inquiry', 'Consulta mediante QR'),
@@ -197,10 +198,14 @@ class ProductBase(models.Model):
     def folio(self): return f'{self.PREFIX}-{self.pk:06d}-{self.token.hex[:12].upper()}'
     def __str__(self): return self.folio
     @property
+    def notes_display(self):
+        return display_notes(self.notes)
+
+    @property
     def characteristics_display(self):
         labels={'security_model':'Modelo de seguridad','security_color':'Color de lente','focus':'Tipo de cristal','frame':'Armazón','crystal':'Cristal','antireflective':'Antirreflejo','antiscratch':'Antirrayas'}
         values={'blanco':'Blanco','fotocromatico':'Fotocromático','monofocal':'Monofocal','multifocal':'Multifocal'}
-        return [(labels.get(k,k),('Sí' if v else 'No') if isinstance(v,bool) else values.get(v,v)) for k,v in self.characteristics.items()]
+        return [(labels.get(k,k),('Sí' if v else 'No') if isinstance(v,bool) else values.get(v,security_label(k, v))) for k,v in self.characteristics.items()]
 class Request(ProductBase):
     PREFIX='SOL'
     status=models.CharField('estado', max_length=50,default='Recibida')
@@ -299,7 +304,7 @@ def validate_agenda_hours(value):
 
 
 class SiteConfiguration(models.Model):
-    warranty_terms=models.TextField('condiciones de garantía',default='DEMO ACADÉMICO: Las condiciones comerciales, plazos y exclusiones de garantía deben ser confirmados por Ópticas Amaru. Este comprobante registra la recepción del producto. Las solicitudes de garantía se ingresan para evaluación del taller. No se establece una cobertura comercial definitiva en este prototipo.')
+    warranty_terms=models.TextField('condiciones de garantía',default='Este comprobante registra la recepción del producto. El taller evaluará las solicitudes de garantía. Ópticas Amaru debe confirmar las condiciones, los plazos y las exclusiones aplicables. Este documento no establece una cobertura comercial definitiva.')
     agenda_hours = models.JSONField('horarios de atención', default=default_agenda_hours, validators=[validate_agenda_hours])
     agenda_capacity = models.PositiveSmallIntegerField('cupos por horario', default=1, db_default=1,
         validators=[MinValueValidator(1), MaxValueValidator(20)])
@@ -332,7 +337,16 @@ class Audit(models.Model):
         verbose_name_plural = 'auditoría'
         ordering=['-at']
         indexes=[models.Index(fields=['model','record_id','at'],name='audit_record_date')]
-    def __str__(self): return f'{self.at} · {self.actor or "Formulario remoto"} · {self.action} · {self.model} #{self.record_id}'
+    @property
+    def action_display(self):
+        return LEGACY_ACTIONS.get(self.action, self.action)
+
+    @property
+    def actor_display(self):
+        return (self.actor.get_full_name() or self.actor.get_username()) if self.actor else 'Formulario remoto'
+
+    def __str__(self):
+        return f'{self.at} · {self.actor_display} · {self.action_display} · {self.model} #{self.record_id}'
 
 
 def public_image_path(instance,filename):
@@ -364,7 +378,7 @@ class Product(models.Model):
     variants = models.JSONField('variantes', default=list, blank=True)
     reference_price = models.PositiveIntegerField('precio de referencia', null=True, blank=True)
     # Compatibilidad con datos y clientes de API anteriores. El checkout usa precio y stock.
-    direct_checkout = models.BooleanField('Precio habilitado para checkout académico', default=False)
+    direct_checkout = models.BooleanField('Precio habilitado para compra directa', default=False)
     requires_prescription = models.BooleanField('requiere receta', default=False)
     mining_only = models.BooleanField('exclusivo del catálogo minero', default=False)
     mining_image = models.ImageField('imagen del catálogo minero', upload_to=mining_image_path, storage=private_storage, blank=True)
@@ -376,6 +390,10 @@ class Product(models.Model):
     class Meta:
         verbose_name = 'producto'
         verbose_name_plural = 'productos'
+
+    @property
+    def display_sku(self):
+        return display_sku(self.sku)
 
 
 class QuoteLine(models.Model):
@@ -699,7 +717,11 @@ class ProductVariant(models.Model):
         constraints = [models.UniqueConstraint(fields=['product', 'label'], name='product_variant_label_unique')]
 
     def __str__(self):
-        return f'{self.sku} · {self.product.name} · {self.label}'
+        return f'{self.display_sku} · {self.product.name} · {self.label}'
+
+    @property
+    def display_sku(self):
+        return display_sku(self.sku)
 
 
 class AgreementBenefit(models.Model):
@@ -734,11 +756,11 @@ class AgreementBenefit(models.Model):
 
 class TransferConfiguration(models.Model):
     # La configuración comercial necesita una aprobación posterior de la empresa.
-    recipient = models.CharField('titular de la cuenta', max_length=180, default='Ópticas Amaru · DEMOSTRACIÓN')
-    bank = models.CharField('banco', max_length=120, default='Banco ficticio · SIN OPERACIÓN')
-    account_type = models.CharField('tipo de cuenta', max_length=80, default='Cuenta de demostración')
-    account_number = models.CharField('número de cuenta', max_length=80, default='DEMO-NO-OPERATIVA')
-    holder_rut = models.CharField('RUT del titular', max_length=40, default='DEMO-SIN-RUT-BANCARIO')
+    recipient = models.CharField('titular de la cuenta', max_length=180, default='Ópticas Amaru')
+    bank = models.CharField('banco', max_length=120, default='Banco no habilitado')
+    account_type = models.CharField('tipo de cuenta', max_length=80, default='Cuenta no operativa')
+    account_number = models.CharField('número de cuenta', max_length=80, default='No disponible')
+    holder_rut = models.CharField('RUT del titular', max_length=40, default='No informado')
     email = models.EmailField('correo electrónico', blank=True)
     reserve_hours = models.PositiveSmallIntegerField('horas de reserva', default=48)
 

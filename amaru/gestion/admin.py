@@ -35,7 +35,17 @@ class ClientAdmin(LoggedAdmin):
     def save_model(self,request,obj,form,change):
         super().save_model(request,obj,form,change);record_consent(obj,request.user)
 class AuditAdmin(admin.ModelAdmin):
-    list_display=['at','actor','action','model','record_id']
+    list_display=['at','responsable','accion','model','record_id']
+    list_select_related = ('actor',)
+
+    @admin.display(description='Responsable', ordering='actor')
+    def responsable(self, obj):
+        return obj.actor_display
+
+    @admin.display(description='Acción', ordering='action')
+    def accion(self, obj):
+        return obj.action_display
+
     search_fields=['action','model','record_id','actor__username']
     list_filter=['model','at']
     def has_add_permission(self,request):return False

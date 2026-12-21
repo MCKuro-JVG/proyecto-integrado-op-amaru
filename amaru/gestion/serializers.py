@@ -50,7 +50,7 @@ class ProductSerializer(serializers.ModelSerializer):
     image=serializers.ImageField(write_only=True,required=False)
     class Meta:
         model=Product
-        fields=['id','sku','name','category','description','lens_type','variants','crystal','treatments','color','reference_price','direct_checkout','requires_prescription','image','image_url','active','mining_only','brand','brand_name','model','model_name','stock_category','stock_category_name','material']
+        fields=['id','sku','display_sku','name','category','description','lens_type','variants','crystal','treatments','color','reference_price','direct_checkout','requires_prescription','image','image_url','active','mining_only','brand','brand_name','model','model_name','stock_category','stock_category_name','material']
 
     def to_representation(self, product):
         data = super().to_representation(product)
@@ -141,7 +141,7 @@ class QuoteSerializer(serializers.ModelSerializer):
     lines=serializers.SerializerMethodField()
     class Meta:
         model=Quote
-        fields=['id','folio','client','prescription','product_type','category','agreement','characteristics','amount','approved','notes','created_at','updated_at','lines','client_name','client_rut','agreement_name','converted','confirmed_at','benefit_snapshot','original_amount']
+        fields=['id','folio','client','prescription','product_type','category','agreement','characteristics','amount','approved','notes','notes_display','created_at','updated_at','lines','client_name','client_rut','agreement_name','converted','confirmed_at','benefit_snapshot','original_amount']
         read_only_fields=['created_at','updated_at']
     def get_lines(self,obj):
         return [{'product':l.product_id,'name':l.product_name or l.product.name,'variant':l.variant,'quantity':l.quantity,'unit_price':str(l.unit_price)} for l in obj.lines.all()]

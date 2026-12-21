@@ -1,4 +1,4 @@
-/* Paleta académica para revisión con Óptica Amaru. Los recursos oficiales conservan sus colores. */
+/* Paleta de Óptica Amaru. Los recursos oficiales conservan sus colores. */
 :root {
   --orange: var(--amaru-accent);
   --line: var(--amaru-border);
@@ -77,7 +77,6 @@ body, body[data-experience="public"] { background: var(--amaru-paper); }
   .sidebar .nav-link, .sidebar-note strong, .sidebar-note a { color: var(--amaru-ink); }
   .sidebar .nav-link.active { border-inline-start: 4px solid var(--amaru-deep); }
   .sidebar-note { background: white; border-color: var(--amaru-border); }
-  .demo-banner { background: var(--amaru-tint); color: var(--amaru-accent); }
   a, .staff-entry { color: var(--amaru-accent); }
   nav.union-nav { position: sticky; top: var(--public-header-height, 90px); z-index: 12; flex-wrap: nowrap; overflow-x: auto; padding: 8px 4px; background: var(--amaru-paper); }
   nav.union-nav .button { flex: 0 0 auto; white-space: nowrap; }

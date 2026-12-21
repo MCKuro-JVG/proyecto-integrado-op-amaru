@@ -1,0 +1,90 @@
+"""Regresión de los textos visibles y la actualización de configuraciones locales."""
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from django.conf import settings
+from django.contrib.auth.models import User
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import TestCase
+
+from .management.commands.actualizar_textos import rules
+from .models import Agreement, Audit, Order, Product, SiteConfiguration, TransferConfiguration
+from .presentation import display_sku
+
+
+class PresentationTests(TestCase):
+    def test_public_and_staff_pages_do_not_restore_the_banner(self):
+        admin = User.objects.create_superuser('admin_demo', last_name='Administración')
+        pages = sorted((settings.BASE_DIR.parent / 'frontend_amaru').glob('*.html'))
+        self.assertTrue(pages)
+        for role in ('visitante', 'administrador'):
+            if role == 'administrador':
+                self.client.force_login(admin)
+            for page in pages:
+                with self.subTest(role=role, page=page.name):
+                    html = self.client.get('/app/'+page.name)
+                    self.assertEqual(html.status_code, 200)
+                    self.assertNotRegex(html.content.decode(), r'(?i)\bdemo|acad[eé]mi|prototipo|datos ficticios')
+        self.assertNotContains(self.client.get('/admin/'), 'admin_demo')
+        self.assertContains(self.client.get('/admin/'), 'Administración')
+
+    def test_display_codes_never_modify_skus_or_custom_text(self):
+        self.assertEqual(display_sku('DEMO-PART-PAGO-01'), 'PART-PAGO-01')
+        self.assertEqual(display_sku('DEMO-CLIENTE-01'), 'DEMO-CLIENTE-01')
+        order = Order(characteristics={'security_model': 'DEMO Seguridad'}, notes='Prueba de lentes')
+        self.assertEqual(order.characteristics_display, [('Modelo de seguridad', 'Seguridad')])
+        self.assertEqual(order.characteristics['security_model'], 'DEMO Seguridad')
+        self.assertEqual(order.notes_display, order.notes)
+        event = Audit(action='Receta DEMO cargada')
+        self.assertEqual(event.action_display, 'Referencia de receta cargada')
+        self.assertEqual(event.action, 'Receta DEMO cargada')
+
+    def run_update(self, *args):
+        output = StringIO()
+        call_command('actualizar_textos', *args, stdout=output)
+        return output.getvalue()
+
+    def test_update_is_scoped_reversible_and_repeatable(self):
+        old = next(fields['warranty_terms'][0] for model, _, fields in rules() if model == SiteConfiguration)
+        config = SiteConfiguration.objects.create(warranty_terms=old)
+        bank = TransferConfiguration.objects.create(pk=1, bank='Banco autorizado', account_type='Cuenta de demostración')
+        original = 'DEMO · Lentes particulares'
+        item = Product.objects.create(sku='DEMO-PARTICULAR', name=original, category='armazon', description='Prueba de lentes')
+        other = Product.objects.create(sku='PART-001', name=original, category='armazon')
+        agreement = Agreement.objects.create(name='DEMO · Convenio de prueba')
+        tokens = (agreement.code, agreement.worker_qr_token, agreement.inquiry_qr_token)
+        with TemporaryDirectory() as directory:
+            backup = str(Path(directory)/'textos.bak')
+            self.run_update()
+            item.refresh_from_db()
+            self.assertEqual(item.name, original)
+            self.run_update('--aplicar', backup)
+            self.assertIn('detectados: 0', self.run_update('--aplicar', backup))
+            for row in (bank, config, item, other, agreement):
+                row.refresh_from_db()
+            self.assertNotIn('DEMO', config.warranty_terms)
+            self.assertEqual(bank.bank, 'Banco autorizado')
+            self.assertEqual(bank.account_type, 'Cuenta no operativa')
+            self.assertEqual((item.sku, item.name, item.description), ('DEMO-PARTICULAR', 'Lentes particulares', 'Prueba de lentes'))
+            self.assertEqual(other.name, original)
+            self.assertEqual(tokens, (agreement.code, agreement.worker_qr_token, agreement.inquiry_qr_token))
+            self.run_update('--restaurar', backup)
+            for row in (bank, config, item, agreement):
+                row.refresh_from_db()
+            self.assertEqual(config.warranty_terms, old)
+            self.assertEqual(bank.account_type, 'Cuenta de demostración')
+            self.assertEqual(item.name, original)
+            self.assertEqual(agreement.name, 'DEMO · Convenio de prueba')
+
+    def test_rollback_respects_subsequent_edits(self):
+        agreement = Agreement.objects.create(name='DEMO · Convenio de prueba')
+        with TemporaryDirectory() as directory:
+            backup = str(Path(directory)/'textos.bak')
+            self.run_update('--aplicar', backup)
+            Agreement.objects.filter(pk=agreement.pk).update(name='Nombre corregido en la óptica')
+            with self.assertRaises(CommandError):
+                self.run_update('--restaurar', backup)
+            agreement.refresh_from_db()
+            self.assertEqual(agreement.name, 'Nombre corregido en la óptica')

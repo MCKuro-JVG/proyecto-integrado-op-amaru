@@ -1,6 +1,7 @@
 from django import forms
 from django.utils import timezone
 from .models import *
+from .presentation import SECURITY_MODELS
 from .validators import normalize_rut,validate_document
 class ClientForm(forms.ModelForm):
     class Meta:
@@ -22,7 +23,7 @@ class PrescriptionForm(forms.ModelForm):
         if d>timezone.localdate(): raise forms.ValidationError('La fecha no puede estar en el futuro.')
         return d
 class ProductForm(forms.ModelForm):
-    security_model=forms.ChoiceField(label='Modelo de seguridad',choices=[('DEMO Seguridad','DEMO · Modelo de seguridad'),('DEMO Full Face','DEMO · Clip Full Face')],required=False)
+    security_model=forms.ChoiceField(label='Modelo de seguridad',choices=SECURITY_MODELS.items(),required=False)
     security_color=forms.ChoiceField(label='Color de lente',choices=[('blanco','Blanco'),('fotocromatico','Fotocromático')],required=False)
     focus=forms.ChoiceField(label='Tipo de cristal',choices=[('monofocal','Monofocal'),('multifocal','Multifocal')])
     frame=forms.CharField(label='Armazón particular / referencia',required=False,max_length=180)

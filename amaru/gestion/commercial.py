@@ -203,6 +203,8 @@ class Variants(Records):
 class StockSerializer(serializers.ModelSerializer):
     sku = serializers.CharField(source='variant.sku', read_only=True, default='')
     product_code = serializers.CharField(source='variant.product.sku', read_only=True, default='')
+    display_sku = serializers.CharField(source='variant.display_sku', read_only=True, default='')
+    display_product_code = serializers.CharField(source='variant.product.display_sku', read_only=True, default='')
     barcode = serializers.CharField(source='variant.barcode', read_only=True, default='')
     product_name = serializers.CharField(source='variant.product.name', read_only=True, default='')
     product_id = serializers.IntegerField(source='variant.product_id', read_only=True, default=None)
@@ -223,7 +225,7 @@ class StockSerializer(serializers.ModelSerializer):
     class Meta:
         model = Inventory
         fields = ['id', 'name', 'category', 'variant', 'quantity', 'minimum', 'location', 'unit_cost', 'notes',
-                  'sku', 'barcode', 'product_id', 'product_name', 'product_code', 'variant_label', 'color', 'size', 'sale_price',
+                  'sku', 'display_sku', 'barcode', 'product_id', 'product_name', 'product_code', 'display_product_code', 'variant_label', 'color', 'size', 'sale_price',
                   'brand_name', 'model_name', 'category_name', 'supplier_name', 'reserved', 'available', 'deficit', 'active']
         read_only_fields = ['name', 'category', 'variant', 'quantity']
 
@@ -352,13 +354,16 @@ class Stocks(Records):
         code = item.variant.barcode or item.variant.sku
         buffer = BytesIO()
         page = canvas.Canvas(buffer, pagesize=(280, 155))
+        page.setTitle('Etiqueta de inventario')
+        page.setAuthor('Ópticas Amaru')
         page.setFont('Helvetica', 10)
         page.drawString(12, 135, item.name[:42])
-        drawing = createBarcodeDrawing('Code128', value=code, barHeight=40, humanReadable=True)
+        drawing = createBarcodeDrawing('Code128', value=code, barHeight=40,
+                                       humanReadable=bool(item.variant.barcode) or code == item.variant.display_sku)
         drawing.scale(min(1, 250/drawing.width), 1)
         drawing.drawOn(page, 12, 50)
         page.setFont('Helvetica', 8)
-        page.drawString(12, 25, 'Identificador interno Code 128 · SKU ' + item.variant.sku[:35])
+        page.drawString(12, 25, 'Identificador interno Code 128 · SKU ' + item.variant.display_sku[:35])
         page.save()
         return FileResponse(BytesIO(buffer.getvalue()), filename='etiqueta-interna.pdf', content_type='application/pdf')
 
@@ -373,7 +378,7 @@ class Stocks(Records):
             name = row.name
             if name.startswith(('=', '+', '-', '@')):
                 name = "'" + name
-            writer.writerow([name, "'" + row.variant.sku if row.variant_id else '', row.quantity,
+            writer.writerow([name, "'" + row.variant.display_sku if row.variant_id else '', row.quantity,
                              row.reserved_units, row.available_units, row.minimum, max(0, -row.balance_units)])
         response = HttpResponse('\ufeff'+out.getvalue(), content_type='text/csv; charset=utf-8')
         response['Content-Disposition'] = 'attachment; filename="inventario.csv"'
@@ -383,10 +388,15 @@ class Stocks(Records):
 class MovementSerializer(serializers.ModelSerializer):
     name = serializers.CharField(source='inventory.name', read_only=True)
     sku = serializers.CharField(source='inventory.variant.sku', read_only=True, default='')
-    actor_name = serializers.CharField(source='actor.username', read_only=True)
+    display_sku = serializers.CharField(source='inventory.variant.display_sku', read_only=True, default='')
+    actor_name = serializers.SerializerMethodField()
+
+    def get_actor_name(self, movement):
+        return movement.actor.get_full_name() or movement.actor.get_username()
+
     class Meta:
         model = StockMovement
-        fields = ['id', 'inventory', 'name', 'sku', 'kind', 'delta', 'before', 'after', 'reason', 'reference', 'actor_name', 'created_at']
+        fields = ['id', 'inventory', 'name', 'sku', 'display_sku', 'kind', 'delta', 'before', 'after', 'reason', 'reference', 'actor_name', 'created_at']
 
 
 class Movements(Records):
@@ -427,7 +437,7 @@ def bank_configuration(request):
             form = BankSerializer(row, data=request.data, partial=True)
             form.is_valid(raise_exception=True)
             form.save()
-            audit(request.user, 'Configuración académica de transferencia y reservas actualizada', row)
+            audit(request.user, 'Configuración de transferencia y reservas actualizada', row)
     return private({**BankSerializer(row).data, 'academic': True})
 
 
@@ -536,7 +546,7 @@ def create_payment(q, user, *, expected_amount=None):
     # Campos operativos quedan preparados en configuración; la demostración entrega datos inoperativos.
     bank.update(bank='Banco ficticio · SIN OPERACIÓN', account_number='DEMO-NO-OPERATIVA', holder_rut='DEMO-SIN-RUT-BANCARIO')
     payment = TransferPayment.objects.create(quote=q, amount=final, bank_snapshot=dict(bank))
-    audit(user, 'Monto confirmado y transferencia académica solicitada', payment)
+    audit(user, 'Monto confirmado y solicitud de pago registrada', payment)
     return payment
 
 
@@ -587,7 +597,7 @@ def submit_voucher(request, pk):
             before = payment.state
             payment.state = 'submitted'
             payment.save(update_fields=['state', 'updated_at'])
-            PaymentReview.objects.create(payment=payment, voucher=voucher, before=before, after=payment.state, actor=request.user, observations='Comprobante académico recibido para revisión.')
+            PaymentReview.objects.create(payment=payment, voucher=voucher, before=before, after=payment.state, actor=request.user, observations='Comprobante recibido para revisión.')
             audit(request.user, 'Comprobante privado enviado', payment)
     except Exception:
         if saved:
@@ -604,7 +614,7 @@ def voucher_file(request, pk):
     content_type = {'.pdf': 'application/pdf', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg'}[suffix]
     preview = request.query_params.get('vista') == '1'
     response = FileResponse(voucher.file.open('rb'), as_attachment=not preview,
-                            filename='comprobante-academico'+suffix, content_type=content_type)
+                            filename='comprobante-de-pago'+suffix, content_type=content_type)
     response['Cache-Control'] = 'private, no-store'
     response['X-Content-Type-Options'] = 'nosniff'
     response['Referrer-Policy'] = 'no-referrer'
