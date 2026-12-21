@@ -102,6 +102,8 @@ def reference_label(model, field, value):
         if value == 'Revisión ficticia preparada para demostración académica.':
             return 'Revisión registrada sin movimiento de fondos.'
         return re.sub(r' (?:de prueba académica|fictici[oa]|académica)\b', ' de referencia', value, flags=re.I)
+    if model == 'Union' and field == 'review_note':
+        return review_label(value)
     if model == 'StockMovement' and field == 'reason':
         return movement_label(value)
     return value
@@ -115,9 +117,20 @@ def movement_label(value):
     return re.sub(r' fictici[oa](?: de prueba)?\b', ' de referencia', value, flags=re.I)
 
 
+def review_label(note):
+    """Conservar el contexto de las verificaciones antiguas del registro sindical."""
+    note = re.sub(r'^Prueba ficticia\b(?= .* de registro en )', 'Registro de referencia', note, flags=re.I)
+    return re.sub(r'^Revisi[oó]n ficticia de ', 'Revisión de referencia de ', note, flags=re.I)
+
+
 def action_label(action):
     if action in LEGACY_ACTIONS:
         return LEGACY_ACTIONS[action]
+    if action.startswith('Sindicato activado tras revisión · '):
+        prefix, delimiter, note = action.partition(' · ')
+        return prefix + delimiter + review_label(note)
+    if re.fullmatch(r'\w+ de \w+ ficticia de prueba de \w+', action, re.I):
+        return re.sub(' ficticia de prueba de ', ' de referencia de ', action, flags=re.I)
     if action.startswith('Inventario '):
         prefix, delimiter, reason = action.rpartition(' · ')
         return prefix + delimiter + movement_label(reason)

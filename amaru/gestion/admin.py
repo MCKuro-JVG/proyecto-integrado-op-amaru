@@ -324,13 +324,17 @@ admin.site.register(PurchaseLine, ReadOnlyAdmin)
 class UnionEvidenceAdmin(ReadOnlyAdmin):
     def get_readonly_fields(self, request, obj=None):
         fields = [f.name for f in self.model._meta.fields if f.name not in ('file', 'digest', 'nonce', 'token', 'token_hash')]
-        labels = {Union: {'identifier': 'identificador', 'institutional_details': 'datos'},
+        labels = {Union: {'identifier': 'identificador', 'institutional_details': 'datos', 'review_note': 'nota_revision'},
                   UnionMembership: {'name': 'nombre'}}.get(self.model, {})
         return [labels.get(key, key) for key in fields]
 
     @admin.display(description='Identificador')
     def identificador(self, obj):
         return obj.display_identifier
+
+    @admin.display(description='Nota de revisión')
+    def nota_revision(self, obj):
+        return field_label(obj, 'review_note', obj.review_note)
 
     @admin.display(description='Datos institucionales')
     def datos(self, obj):
