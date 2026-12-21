@@ -134,3 +134,13 @@ class PresentationTests(TestCase):
             recipe.client.user.username = 'cliente_demo'
             recipe.file.storage.open.side_effect = lambda *args: BytesIO(b'archivo distinto')
             self.assertIsNone(reference_response(request, recipe, 'receta'))
+
+    def test_admin_displays_the_record_without_rewriting_the_audit_log(self):
+        admin = User.objects.create_superuser('admin_demo', first_name='Administrador')
+        event = Audit.objects.create(actor=admin, model='Prescription', record_id=7, action='Receta DEMO cargada')
+        self.client.force_login(admin)
+        page = self.client.get(f'/admin/gestion/audit/{event.pk}/change/')
+        self.assertContains(page, 'Referencia de receta cargada')
+        self.assertNotContains(page, 'Receta DEMO cargada')
+        event.refresh_from_db()
+        self.assertEqual(event.action, 'Receta DEMO cargada')

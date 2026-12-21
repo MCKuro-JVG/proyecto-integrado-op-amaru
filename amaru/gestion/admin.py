@@ -8,6 +8,17 @@ from django.contrib.auth.models import User,Group
 from django.contrib.auth.admin import UserAdmin,GroupAdmin
 from .models import *
 from .services import audit,record_consent
+from .presentation import display_benefit, display_payment_details
+
+
+def account_link(user):
+    if not user:
+        return None
+    label = user.get_full_name() or user.get_username()
+    return format_html('<a href="{}">{} · #{}</a>', reverse('admin:auth_user_change', args=[user.pk]), label, user.pk)
+
+
+
 admin.site.site_header='Administración de Ópticas Amaru'
 admin.site.site_title='Ópticas Amaru'
 admin.site.index_title='Gestión del sistema'
@@ -24,7 +35,13 @@ class ClientAdmin(LoggedAdmin):
     list_display=['rut','name','category','consent','consent_at']
     search_fields=['rut','name','email']
     list_filter=['active','category','agreement']
-    readonly_fields = ('user',)
+    exclude = ('user',)
+    readonly_fields = ('cuenta',)
+
+    @admin.display(description='Cuenta de usuario')
+    def cuenta(self, obj):
+        return account_link(obj.user)
+
     change_form_template = 'admin/gestion/client/change_form.html'
 
     def get_urls(self):
@@ -37,6 +54,8 @@ class ClientAdmin(LoggedAdmin):
 class AuditAdmin(admin.ModelAdmin):
     list_display=['at','responsable','accion','model','record_id']
     list_select_related = ('actor',)
+    fields = ('at', 'responsable', 'accion', 'model', 'record_id')
+    readonly_fields = fields
 
     @admin.display(description='Responsable', ordering='actor')
     def responsable(self, obj):
@@ -52,6 +71,75 @@ class AuditAdmin(admin.ModelAdmin):
     def has_change_permission(self,request,obj=None):return False
     def has_delete_permission(self,request,obj=None):return False
 class ReadOnlyAdmin(admin.ModelAdmin):
+    # Las fichas de consulta comparten las etiquetas con el panel del personal.
+    # Los datos registrados y los campos editables conservan sus valores originales.
+    def get_fields(self, request, obj=None):
+        fields = super().get_fields(request, obj)
+        labels = {'actor': 'responsable', 'submitted_by': 'enviado_por', 'confirmed_by': 'confirmado_por'}
+        if issubclass(self.model, ProductBase):
+            labels.update(notes='observaciones', characteristics='caracteristicas')
+        labels.update({
+            Quote: {'benefit_snapshot': 'beneficio'},
+            QuoteLine: {'product_name': 'producto'},
+            TransferPayment: {'bank_snapshot': 'transferencia'},
+            PaymentReview: {'observations': 'revision'},
+            ProductVariant: {'sku': 'codigo'},
+            StockMovement: {'reason': 'motivo'},
+        }.get(self.model, {}))
+        return [labels.get(field, field) for field in fields]
+
+    @admin.display(description='Usuario responsable')
+    def responsable(self, obj):
+        return account_link(obj.actor)
+
+    @admin.display(description='Enviado por')
+    def enviado_por(self, obj):
+        return account_link(obj.submitted_by)
+
+    @admin.display(description='Confirmado por')
+    def confirmado_por(self, obj):
+        return account_link(obj.confirmed_by)
+
+    @admin.display(description='Observaciones')
+    def observaciones(self, obj):
+        return obj.notes_display
+
+    @admin.display(description='Características')
+    def caracteristicas(self, obj):
+        return '\n'.join(f'{k} · {v}' for k, v in obj.characteristics_display)
+
+    @admin.display(description='Beneficio aplicado')
+    def beneficio(self, obj):
+        return display_benefit(obj.benefit_snapshot)
+
+    @admin.display(description='Nombre del producto')
+    def producto(self, obj):
+        names = {'DEMO · Accesorio ficticio '+code: 'Accesorio '+code for code in ('DISP', 'BAJO', 'CERO')}
+        return names.get(obj.product_name, obj.product_name)
+
+    @admin.display(description='Datos de transferencia registrados')
+    def transferencia(self, obj):
+        return display_payment_details(obj.bank_snapshot)
+
+    @admin.display(description='Observaciones')
+    def revision(self, obj):
+        return {
+            'Revisión ficticia preparada para demostración académica.': 'Revisión registrada sin movimiento de fondos.',
+            'Comprobante académico recibido para revisión.': 'Comprobante recibido para revisión.',
+        }.get(obj.observations, obj.observations)
+
+    @admin.display(description='SKU')
+    def codigo(self, obj):
+        return obj.display_sku
+
+    @admin.display(description='Motivo')
+    def motivo(self, obj):
+        return {
+            'Stock ficticio para demostración académica': 'Saldo inicial de inventario',
+            'Saldo inicial ficticio': 'Saldo inicial de inventario',
+            'Salida ficticia por muestra': 'Salida de inventario',
+        }.get(obj.reason, obj.reason)
+
     def has_add_permission(self,request):return False
     def has_change_permission(self,request,obj=None):return False
     def has_delete_permission(self,request,obj=None):return False

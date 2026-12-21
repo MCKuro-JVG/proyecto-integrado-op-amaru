@@ -47,3 +47,37 @@ def display_notes(value):
     if value.startswith('DEMO COMERCIAL · '):
         return PAYMENT_NOTES.get(value.removeprefix('DEMO COMERCIAL · '), value)
     return value
+
+
+def display_payment_details(data):
+    labels = {
+        'recipient': ('Titular', 'Ópticas Amaru · DEMOSTRACIÓN', 'Ópticas Amaru'),
+        'bank': ('Banco', 'Banco ficticio · SIN OPERACIÓN', 'Banco no habilitado'),
+        'account_type': ('Tipo de cuenta', 'Cuenta de demostración', 'Cuenta no operativa'),
+        'account_number': ('Número de cuenta', 'DEMO-NO-OPERATIVA', 'No disponible'),
+        'holder_rut': ('RUT del titular', 'DEMO-SIN-RUT-BANCARIO', 'No informado'),
+    }
+    titles = {'email': 'Correo', 'reserve_hours': 'Horas de reserva'}
+    lines = []
+    for field, value in data.items():
+        title = titles.get(field, field)
+        if field in labels:
+            title, old, new = labels[field]
+            if value == old:
+                value = new
+        lines.append(f'{title} · {value if value != "" else "—"}')
+    if data.get('account_number') in ('DEMO-NO-OPERATIVA', 'No disponible'):
+        lines.append('No realices transferencias a esta cuenta.')
+    return '\n'.join(lines)
+
+
+def display_benefit(data):
+    from .initial_texts import BENEFIT_TERMS
+    names = {'DEMO · Aporte ficticio': 'Aporte del convenio', 'DEMO · Descuento 10 %': 'Descuento 10 %'}
+    titles = {'name': 'Beneficio', 'kind': 'Tipo', 'conditions': 'Condiciones', 'discount': 'Descuento'}
+    values = data.copy()
+    if values.get('name') in names:
+        values['name'] = names[values['name']]
+        if values.get('conditions') == 'Condición exclusivamente ficticia para demostración académica.':
+            values['conditions'] = BENEFIT_TERMS
+    return '\n'.join(f'{titles.get(k, k)} · {v}' for k, v in values.items())
