@@ -154,7 +154,7 @@ class ProductSerializer(DisplaySerializer):
         return value
 
 
-class QuoteSerializer(serializers.ModelSerializer):
+class QuoteSerializer(DisplaySerializer):
     folio=serializers.CharField(read_only=True)
     client_name = serializers.CharField(source='client.display_name', read_only=True)
     client_rut = serializers.CharField(source='client.rut', read_only=True)

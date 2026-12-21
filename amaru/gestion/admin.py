@@ -91,6 +91,8 @@ class ReadOnlyAdmin(admin.ModelAdmin):
             Inventory: {'name': 'nombre', 'location': 'ubicacion'},
             Quote: {'benefit_snapshot': 'beneficio'},
             QuoteLine: {'product_name': 'producto'},
+            PurchaseLine: {'product_name': 'producto'},
+            ClientRegistration: {'name': 'nombre'},
             TransferPayment: {'bank_snapshot': 'transferencia'},
             PaymentReview: {'observations': 'revision'},
             ProductVariant: {'sku': 'codigo'},
@@ -152,10 +154,7 @@ class ReadOnlyAdmin(admin.ModelAdmin):
 
     @admin.display(description='Observaciones')
     def revision(self, obj):
-        return {
-            'Revisión ficticia preparada para demostración académica.': 'Revisión registrada sin movimiento de fondos.',
-            'Comprobante académico recibido para revisión.': 'Comprobante recibido para revisión.',
-        }.get(obj.observations, obj.observations)
+        return field_label(obj, 'observations', obj.observations)
 
     @admin.display(description='SKU')
     def codigo(self, obj):
@@ -163,11 +162,7 @@ class ReadOnlyAdmin(admin.ModelAdmin):
 
     @admin.display(description='Motivo')
     def motivo(self, obj):
-        return {
-            'Stock ficticio para demostración académica': 'Saldo inicial de inventario',
-            'Saldo inicial ficticio': 'Saldo inicial de inventario',
-            'Salida ficticia por muestra': 'Salida de inventario',
-        }.get(obj.reason, obj.reason)
+        return field_label(obj, 'reason', obj.reason)
 
     def has_add_permission(self,request):return False
     def has_change_permission(self,request,obj=None):return False
@@ -328,7 +323,18 @@ admin.site.register(PurchaseLine, ReadOnlyAdmin)
 @admin.register(Union, UnionDocument, UnionMembership, AccessInvitation, PickupCode)
 class UnionEvidenceAdmin(ReadOnlyAdmin):
     def get_readonly_fields(self, request, obj=None):
-        return [field.name for field in self.model._meta.fields if field.name not in ('file', 'digest', 'nonce', 'token', 'token_hash')]
+        fields = [f.name for f in self.model._meta.fields if f.name not in ('file', 'digest', 'nonce', 'token', 'token_hash')]
+        labels = {Union: {'identifier': 'identificador', 'institutional_details': 'datos'},
+                  UnionMembership: {'name': 'nombre'}}.get(self.model, {})
+        return [labels.get(key, key) for key in fields]
+
+    @admin.display(description='Identificador')
+    def identificador(self, obj):
+        return obj.display_identifier
+
+    @admin.display(description='Datos institucionales')
+    def datos(self, obj):
+        return field_label(obj, 'institutional_details', obj.institutional_details)
 
     def get_fields(self, request, obj=None):
         return self.get_readonly_fields(request, obj)
@@ -343,7 +349,7 @@ class VerifyClientRegistrationForm(forms.Form):
 
 @admin.register(ClientRegistration)
 class ClientRegistrationAdmin(ReadOnlyAdmin):
-    list_display = ['id', 'name', 'created_at', 'approved_at', 'activation_method', 'review_link']
+    list_display = ['id', 'nombre', 'created_at', 'approved_at', 'activation_method', 'review_link']
     list_filter = ['approved_at', 'activation_method']
     search_fields = ['name', 'rut', 'email']
     readonly_fields = [field.name for field in ClientRegistration._meta.fields]

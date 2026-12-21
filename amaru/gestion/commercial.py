@@ -466,7 +466,7 @@ def payment_summary(payment):
                    'quantity': line.quantity, 'unit_price': str(line.unit_price)} for line in q.lines.all()],
         'vouchers': [{'id': v.pk, 'declared_amount': str(v.declared_amount), 'created_at': v.created_at,
                       'url': f'/api/payment-vouchers/{v.pk}/file/'} for v in payment.vouchers.all()],
-        'history': [{'before': r.before, 'state': r.after, 'observations': r.observations, 'created_at': r.created_at} for r in payment.reviews.all()]}
+        'history': [{'before': r.before, 'state': r.after, 'observations': label('PaymentReview', 'observations', r.observations), 'created_at': r.created_at} for r in payment.reviews.all()]}
 
 
 @api_view(['GET'])

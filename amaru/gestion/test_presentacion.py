@@ -213,3 +213,53 @@ class PresentationTests(TestCase):
         bound.save()
         bank.refresh_from_db()
         self.assertEqual((bank.bank, bank.reserve_hours), ('Banco ficticio · SIN OPERACIÓN', 12))
+
+    def test_old_organization_labels_do_not_change_identifiers_or_signatures(self):
+        from .models import Union, UnionMembership
+        from .unions import summary, worker_summary
+        from .presentation import account_label
+
+        agreement = Agreement.objects.create(name='DEMO - Sindicato prueba Norte', contact_name='Representante Ficticio QR')
+        union = Union.objects.create(agreement=agreement, identifier='demo-norte')
+        data = summary(union)
+        self.assertEqual(data['display_identifier'], f'Sindicato N.º {union.pk}')
+        self.assertEqual(data['name'], 'Sindicato Norte')
+        self.assertEqual(data['contact_name'], 'Representante QR')
+        self.assertEqual(data['identifier'], 'demo-norte')
+        record = worker_summary(UnionMembership(union=union, name='Trabajador Ficticio'))
+        self.assertEqual(record['name'], 'Trabajador Ficticio')
+        self.assertEqual(record['display_name'], 'Trabajador')
+        self.assertEqual(agreement.name, 'DEMO - Sindicato prueba Norte')
+        self.assertEqual(Agreement(name='DEMO · Sindicato Sierra Alta').display_name, 'Sindicato Sierra Alta')
+        self.assertEqual(Agreement(name='Convenio ficticio de Calama').display_name, 'Convenio de Calama')
+        self.assertEqual(Agreement(name='Centro convenio ficticio Norte').display_name, 'Centro convenio Norte')
+        self.assertEqual(Agreement(name='Sindicato Ficticio Sierra Alta').display_name, 'Sindicato Sierra Alta')
+        self.assertEqual(Union(identifier='mineros-sur').display_identifier, 'mineros-sur')
+        staff = User(username='auxiliar_demo', first_name='DEMO Personal de atención')
+        self.assertEqual(account_label(staff), 'Personal')
+        self.assertEqual(staff.get_username(), 'auxiliar_demo')
+
+    def test_imported_names_in_forms_and_history_preserve_originals(self):
+        from .initial_rules import label
+        from .models import Client, Inventory
+        from .serializers import InventorySerializer
+
+        client = Client(name='Trabajador ficticio Norte')
+        self.assertEqual(client.display_name, 'Trabajador Norte')
+        self.assertEqual(label('UnionMembership', 'name', 'DEMO · Trabajador QR'), 'Trabajador QR')
+        for model in ('Inventory', 'Product'):
+            self.assertEqual(label(model, 'name', 'Lentes ficticios de seguridad'), 'Lentes de seguridad')
+        item = Inventory.objects.create(name='Armazón ficticio Azul', category='armazon')
+        change = InventorySerializer(item, data={'name': 'Armazón Azul', 'notes': 'Stock inicial'}, partial=True)
+        change.is_valid(raise_exception=True)
+        change.save()
+        item.refresh_from_db()
+        self.assertEqual((item.display_name, item.name, item.notes),
+                         ('Armazón Azul', 'Armazón ficticio Azul', 'Stock inicial'))
+        self.assertEqual(label('Inquiry', 'reason', 'Prueba de lentes'), 'Prueba de lentes')
+        self.assertEqual(label('Inquiry', 'service', 'Prueba académica'), 'Consulta de atención')
+        self.assertEqual(label('PaymentReview', 'observations', 'Revisión ficticia preparada para demostración académica.'),
+                         'Revisión registrada sin movimiento de fondos.')
+        self.assertEqual(label('StockMovement', 'reason', 'Ingreso ficticio de prueba'), 'Ingreso de referencia')
+        notes = 'Solicitud de catálogo #8. Pago por carrito académico aprobado por el propio cliente.'
+        self.assertEqual(label('Quote', 'notes', notes), notes.replace(' académico', ''))

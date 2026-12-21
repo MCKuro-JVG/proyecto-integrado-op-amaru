@@ -45,7 +45,7 @@ class PrescriptionForm(forms.ModelForm):
         d=self.cleaned_data['issued_on']
         if d>timezone.localdate(): raise forms.ValidationError('La fecha no puede estar en el futuro.')
         return d
-class ProductForm(forms.ModelForm):
+class ProductForm(DisplayForm):
     security_model=forms.ChoiceField(label='Modelo de seguridad',choices=SECURITY_MODELS.items(),required=False)
     security_color=forms.ChoiceField(label='Color de lente',choices=[('blanco','Blanco'),('fotocromatico','Fotocromático')],required=False)
     focus=forms.ChoiceField(label='Tipo de cristal',choices=[('monofocal','Monofocal'),('multifocal','Multifocal')])
