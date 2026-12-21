@@ -48,3 +48,5 @@ Incluye las observaciones del documento del equipo y del encargo de revisión. �
 - Chrome local. 12 vistas a 360, 390, 768, 1366 y 1920 px. Registro, aprobación, inicio de sesión, catálogo, carrito, dos pagos independientes, comprobante, validación de código, solicitud de contacto y recuperación con enlace usado una vez.
 - Verificaciones de integración. Sintaxis de JavaScript, chequeo de Django y consistencia de migraciones.
 - Hosting, 21 de diciembre de 2026. Se confirmó la publicación de 0717cd6de955, incluido el recurso server.js con huella SHA-256 que comienza por 0d932939d8e8. La verificación pública incluyó la carga de los documentos HTML y recursos. Las vistas privadas se comprobaron con usuarios de prueba en local.
+
+- Publicación 56d4cf8b49ac del 21 de diciembre de 2026. Se comprobó el estado del servicio, los 32 documentos HTML, los 18 enlaces de recursos y los 8 productos públicos. El recuento en el servidor comprobó 25 rótulos de cuentas y convenios sin las etiquetas anteriores. La revisión detectó tres anotaciones históricas adicionales. La prueba de presentación de auditoría distingue la acción registrada de su texto para la pantalla.

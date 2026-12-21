@@ -263,3 +263,23 @@ class PresentationTests(TestCase):
         self.assertEqual(label('StockMovement', 'reason', 'Ingreso ficticio de prueba'), 'Ingreso de referencia')
         notes = 'Solicitud de catálogo #8. Pago por carrito académico aprobado por el propio cliente.'
         self.assertEqual(label('Quote', 'notes', notes), notes.replace(' académico', ''))
+
+    def test_history_keeps_the_saved_action_and_distinguishes_reference_entries(self):
+        from .serializers import AuditSerializer
+        from .initial_rules import label
+
+        prefix = 'Sindicato activado tras revisión · '
+        for action in (prefix + 'Prueba ficticia local de registro en línea',
+                       prefix + 'Revision ficticia de registro',
+                       'Carga de imagen ficticia de prueba de catálogo'):
+            event = Audit.objects.create(model='union', record_id=1, action=action)
+            data = AuditSerializer(event).data
+            self.assertIn('referencia', data['action_display'])
+            self.assertNotRegex(data['action_display'], r'(?i)ficticia|de prueba')
+            self.assertEqual(data['action'], action)
+            event.refresh_from_db()
+            self.assertEqual(event.action, action)
+        self.assertEqual(label('Union', 'review_note', 'Revision ficticia de registro'),
+                         'Revisión de referencia de registro')
+        custom = prefix + 'Prueba de lentes de seguridad'
+        self.assertEqual(Audit(action=custom).action_display, custom)
