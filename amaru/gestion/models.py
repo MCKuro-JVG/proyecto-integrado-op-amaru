@@ -8,7 +8,7 @@ from .validators import validate_rut,validate_document,normalize_rut
 from .storage import private_storage, public_storage
 from . import initial_texts as initial
 from .initial_rules import field_label
-from .presentation import LEGACY_ACTIONS, account_label, agreement_label, display_notes, display_sku, security_label
+from .presentation import action_label, account_label, agreement_label, display_notes, display_sku, security_label
 
 ENTRY_ORIGINS = [('web', 'Sitio web'), ('qr_general', 'QR de atención general'),
     ('qr_worker', 'Registro mediante QR'), ('qr_inquiry', 'Consulta mediante QR'),
@@ -96,7 +96,7 @@ class Client(models.Model):
         super().save(*args,**kwargs)
     @property
     def display_name(self):
-        return initial.PREVIOUS_CLIENTS.get(self.name, self.name)
+        return field_label(self, 'name', self.name)
 
     @property
     def display_email(self):
@@ -361,7 +361,7 @@ class Audit(models.Model):
         indexes=[models.Index(fields=['model','record_id','at'],name='audit_record_date')]
     @property
     def action_display(self):
-        return LEGACY_ACTIONS.get(self.action, self.action)
+        return action_label(self.action)
 
     @property
     def actor_display(self):
@@ -564,6 +564,12 @@ class Union(models.Model):
     class Meta:
         verbose_name = 'sindicato'
         verbose_name_plural = 'sindicatos'
+
+    @property
+    def display_identifier(self):
+        if self.identifier.lower().startswith(('demo-', 'sindicato-prueba-')):
+            return f'Sindicato N.º {self.pk}'
+        return self.identifier
 
     def __str__(self):
         return self.agreement.display_name
