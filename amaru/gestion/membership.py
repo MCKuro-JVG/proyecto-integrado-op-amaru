@@ -82,8 +82,12 @@ def queue(request):
 
 
 def summary(row):
+    from .unions import account_state
     return {'id': row.pk, 'name': field_label(row, 'name', row.name), 'rut': row.registration_rut, 'role': row.agreement_role,
-            'state': row.verification_state, 'received': row.created_at.date()}
+            'state': row.verification_state, 'received': row.created_at.date(),
+            'account_state': account_state(row.client),
+            'can_invite': row.verification_state == 'aprobada' and bool(row.client_id) and not row.client.user_id and row.agreement.available,
+            'agreement_id': row.agreement_id}
 
 
 @api_view(['POST'])

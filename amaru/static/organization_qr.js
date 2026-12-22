@@ -118,7 +118,7 @@ window.AmaruOrganizationQR=function(ctx){
    target.innerHTML='<div class="stats">'+[['Registrados',data.counts.total],['Pendientes',data.counts.pending],['Validados',data.counts.active],['Inactivos / rechazados',data.counts.inactive]].map(([label,count])=>'<article class="stat"><div>'+label+'</div><strong>'+count+'</strong></article>').join('')+'</div>'+
     table(['Trabajador','RUT','Correo y teléfono','Calidad','Afiliación','Cuenta','Origen','Fecha de registro','Acciones'],
      data.results.map(r=>[esc(r.name),esc(r.rut),esc(r.email||'—')+'<br>'+esc(r.phone||'—'),r.role==='carga'?'Carga familiar':'Titular',
-      esc(stateLabel(r.state)),esc(r.account_state),esc(r.origin_label),esc(date(r.created_at)),action('Ver ficha','detail',r.id)]))+
+      esc(stateLabel(r.state)),esc(r.account_state),esc(r.origin_label),esc(date(r.created_at)),action('Ver ficha','detail',r.id)+(r.can_invite?action('Activar cuenta / Invitar','invite',r.id):'')+(organization.type==='sindicato'&&r.account_state==='Pendiente de activación'&&(r.state==='active'||!r.accepted_at)&&(organization.can_manage_union_workers||(organization.can_register_union_workers&&r.state==='pending'))?action('Invitar al titular','affiliation',r.id+':reactivate'):'')]))+
     (data.previous?link('Anterior',workerPage(Number(params.get('pagina')||1)-1)):'')+
     (data.next?link('Ver más registros',workerPage(Number(params.get('pagina')||1)+1)):'');
    target._rows=data.results;
@@ -151,10 +151,14 @@ window.AmaruOrganizationQR=function(ctx){
     select('role','Calidad',organization.allow_dependents?[['titular','Titular'],['carga','Carga familiar']]:[['titular','Titular']])+
     check('privacy','Confirmo que el trabajador autorizó el registro de estos datos.') ,'Registrar trabajador'));
    document.querySelector('[data-form=orgqr-register]').dataset.key=crypto.randomUUID();
+  }else if(b.dataset.op==='orgqr-invite'){
+   dialog('Activar cuenta del trabajador',form('orgqr-invite',hidden('id',id)+
+    note('Entrega el enlace individual directamente al titular verificado.')+
+    check('identity_verified','Confirmo la identidad del titular y la entrega privada del enlace.'),'Generar invitación'));
   }else if(b.dataset.op==='orgqr-affiliation'){
    const [id,operation]=b.dataset.id.split(':');
-   const label={verify:'Validar trabajador',disable:'Desactivar afiliación',reactivate:'Reactivar afiliación'}[operation];
-   document.getElementById('app-dialog').close();
+   const label={verify:'Validar trabajador',disable:'Desactivar afiliación',reactivate:organization.type==='sindicato'?'Preparar invitación':'Reactivar afiliación'}[operation];
+   if(document.getElementById('app-dialog').open)document.getElementById('app-dialog').close();
    dialog(label,form('orgqr-affiliation',hidden('id',id)+hidden('operation',operation)+
     (operation==='disable'?'':select('method','Método',[['presencial','Presencial'],['nomina','Nómina autorizada'],['responsable','Responsable del convenio']])+
      check('identity_verified','Verifiqué la identidad y autorización del titular.'))+
@@ -172,7 +176,7 @@ window.AmaruOrganizationQR=function(ctx){
     actions+=action('Desactivar afiliación','affiliation',r.id+':disable');
    if(organization.can_manage_union_workers&&r.state==='inactive')
     actions+=action('Reactivar con invitación','affiliation',r.id+':reactivate');
-   if(organization.can_manage_union_workers&&r.state==='pending'&&!r.accepted_at)
+   if(organization.can_register_union_workers&&r.state==='pending'&&!r.accepted_at)
     actions+=action('Preparar invitación','affiliation',r.id+':reactivate');
    dialog('Registro de trabajador', '<p><strong>'+esc(r.name)+'</strong></p><p>'+esc(r.rut)+' · '+esc(r.email)+' · '+esc(r.phone)+'</p>'+note(stateLabel(r.state)+' · '+r.origin_label)+
     (r.client?link('Abrir ficha de cliente','detalle_cliente.html?cliente='+r.client):'')+actions);
@@ -204,6 +208,10 @@ window.AmaruOrganizationQR=function(ctx){
     await refreshRoster();
     if(result.invitation) ctx.invitationDialog(result.invitation);
     message('Trabajador registrado. Su afiliación queda pendiente de validación.');return;
+   }
+   if(f.dataset.form==='orgqr-invite'){
+    const result=await api('organization-qrs/'+organization.id+'/registrations/'+data.id+'/invite/',{method:'POST',body:{identity_verified:!!data.identity_verified}});
+    document.getElementById('app-dialog').close();await refreshRoster();ctx.invitationDialog(result.invitation);return;
    }
    if(f.dataset.form==='orgqr-affiliation'){
     const {id,operation,note:reference,method,identity_verified}=data;

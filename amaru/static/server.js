@@ -138,7 +138,7 @@ const hidden=(name,value)=>`<input type="hidden" name="${name}" value="${esc(val
 const textDate=value=>value?esc(value):'—';
 const workerActions=(row,canManage)=>
  (row.state!=='inactive'?btn('Desactivar','worker-disable',row.id):'')+
- (canManage&&row.state!=='active'?btn('Reemitir invitación','worker-reissue',row.id):'')+
+ (canManage&&row.state!=='active'&&!row.accepted_at?btn('Activar cuenta / Reemitir invitación','worker-reissue',row.id):'')+
  (row.accepted_at&&!row.recovery_requested_at?btn('Solicitar recuperación','worker-recovery',row.id):'')+
  (canManage&&row.state!=='inactive'?btn('Editar datos','worker-edit',row.id):'');
 
@@ -165,7 +165,7 @@ function renderInvitation(){
  panel('Acceso a Ópticas Amaru',form('claim-invitation',
   input('password','Nueva contraseña','password','','maxlength="128" autocomplete="new-password"')+
   input('password_confirmation','Repite la nueva contraseña','password','','maxlength="128" autocomplete="new-password"')+
-  check('accepted','Acepto esta invitación y solicito el acceso o la vinculación.'),'Aceptar invitación')+
+  '<label class="check wide"><input type="checkbox" name="accepted" required><span>Acepto la invitación y la <a href="privacidad.html" target="_blank" rel="noopener">política de privacidad</a> para gestionar mi acceso o vinculación.</span></label>','Aceptar invitación')+
   note('Si ya tienes una cuenta personal y estás aceptando una afiliación, inicia sesión abajo y deja en blanco la nueva contraseña.'))+
  (!session.authenticated?panel('Ya tengo cuenta',form('login',
   input('username','Correo o usuario','text','','required autocomplete="username"')+
@@ -188,9 +188,9 @@ async function renderUnion(){
    form('union-sign',hidden('document',doc.id)+hidden('sha256',doc.sha256)+check('accepted',esc(data.acceptance)),'Firmar convenio'):''));
  }else if(selected==='trabajadores'||selected==='accesos'){
   content=panel(selected==='accesos'?'Administrar accesos':'Mis trabajadores',
-   table(['Trabajador','RUT','Contacto','Calidad','Fecha','Validación / cuenta','Acciones'],data.workers.map(r=>[
+   table(['Trabajador','RUT','Contacto','Calidad','Fecha','Afiliación','Cuenta','Acciones'],data.workers.map(r=>[
     esc(r.display_name||r.name),esc(r.rut),esc(r.email)+'<br>'+esc(r.phone),esc(r.role),
-    esc(date(r.created_at)),badge(unionStates[r.state])+'<p>'+esc(r.account_state)+'</p>'+(r.recovery_requested_at?'<p>Recuperación solicitada</p>':''),
+    esc(date(r.created_at)),badge(unionStates[r.state]),esc(r.account_state)+(r.recovery_requested_at?'<p>Recuperación solicitada</p>':''),
     `<div class="actions union-nav">${workerActions(r,u.available)}</div>`])));
  }else if(selected==='crear'){
   content=panel('Crear trabajador',u.available?note('Sindicato asignado: '+u.name)+
@@ -219,7 +219,7 @@ async function renderUnionAdmin(){
  if(organization&&/^\d+$/.test(organization)){
   const data=await api('unions/'+organization+'/workers/');
   screen.innerHTML=head('Trabajadores del sindicato',data.union.name)+link('Volver a sindicatos','sindicatos.html')+
-   table(['Trabajador','RUT','Calidad','Estado'],data.workers.map(row=>[esc(row.display_name||row.name),esc(row.rut),esc(row.role),badge(unionStates[row.state])]));
+   table(['Trabajador','RUT','Calidad','Afiliación','Cuenta','Acciones'],data.workers.map(row=>[esc(row.display_name||row.name),esc(row.rut),esc(row.role),badge(unionStates[row.state]),esc(row.account_state),row.account_state==='Pendiente de activación'&&(row.state==='active'||!row.accepted_at)?btn('Invitar al titular','worker-reissue',row.id):'']));
   return;
  }
  const [unions,requests]=await Promise.all([api('unions/'),api('union/reviews/')]);
@@ -231,7 +231,7 @@ async function renderUnionAdmin(){
   unionDocument(u)+`<div class="actions union-nav">`+link('Ver trabajadores','sindicatos.html?union='+u.id)+link('Códigos QR de atención','qr_organizacion.html?organizacion='+u.agreement_id)+btn('Editar datos institucionales','union-edit',u.id)+btn('Asociar PDF','union-upload',u.id)+btn('Reemitir invitación del representante','union-invite',u.id)+
   (u.state==='active'?btn('Suspender sindicato','union-suspend',u.id):u.document?.signed_at?btn('Activar sindicato','union-activate',u.id):'')+'</div>')).join('')+
  '<div id="validaciones">'+panel('Vinculaciones y recuperaciones pendientes',table(['Organización','Trabajador','RUT','Acciones'],requests.map(r=>[
-  esc(r.organization),esc(r.display_name||r.name),esc(r.rut),(r.state==='pending'&&r.accepted_at?btn('Verificar y vincular','worker-review',r.id):r.state==='pending'?btn('Invitar al titular','worker-reissue',r.id):'')+
+  esc(r.organization),esc(r.display_name||r.name),esc(r.rut),(r.account_state==='Pendiente de activación'?btn('Invitar al titular','worker-reissue',r.id):r.state==='pending'&&r.accepted_at?btn('Verificar y vincular','worker-review',r.id):'')+
   (r.recovery_requested_at?btn('Preparar recuperación','worker-reset',r.id):'')])))+'</div>';
  if(params.get('vista')==='validaciones')screen.querySelector('#validaciones').scrollIntoView({block:'start'});
 }
@@ -575,7 +575,7 @@ async function renderRepresentative(){
  screen.innerHTML=head('Validación de pertenencia',data.organization)+
   '<div class="actions union-nav">'+link('Trabajadores registrados','qr_organizacion.html?organizacion='+data.organization_id+'&vista=trabajadores#organization-workers')+link('Códigos QR de atención','qr_organizacion.html?organizacion='+data.organization_id)+'</div>'+
   panel('Solicitudes de tu organización',table(
-  ['Nombre','RUT','Calidad','Estado','Acción'],data.requests.map(r=>[esc(r.name),esc(r.rut),esc(r.role),badge(r.state),r.state==='pendiente'?btn('Revisar','representative-review',r.id):''])));
+  ['Nombre','RUT','Calidad','Afiliación','Cuenta','Acción'],data.requests.map(r=>[esc(r.name),esc(r.rut),esc(r.role),badge(r.state),esc(r.account_state),r.state==='pendiente'?btn('Revisar','representative-review',r.id):r.can_invite?btn('Activar cuenta / Invitar','agreement-worker-invite',r.agreement_id+':'+r.id):''])));
 }
 function readCart(){
  try{
@@ -1168,6 +1168,10 @@ document.addEventListener('submit',async e=>{
  case 'membership-start':
   await api('membership/validate-code/',{method:'POST',body:data});
   location.href='registro_trabajador.html?convenio='+encodeURIComponent(data.code.trim());return;
+ case 'agreement-worker-invite':{
+  const result=await api('organization-qrs/'+data.agreement+'/registrations/'+data.id+'/invite/',{method:'POST',body:{identity_verified:!!data.identity_verified}});
+  close();invitationDialog(result.invitation);return;
+ }
  case 'membership-status':{
   const result=await api('membership/status/',{method:'POST',body:data});
   const states={pendiente:'Pendiente',aprobada:'Validada',rechazada:'Rechazada',inactiva:'Inactiva'};
@@ -1234,7 +1238,7 @@ document.addEventListener('submit',async e=>{
   history.replaceState(null,'',location.pathname);
   screen.innerHTML=head(result.state==='review'?'Vinculación pendiente de revisión':'Acceso activado')+
    note(result.state==='review'?'Ópticas Amaru verificará la vinculación con tu ficha personal.':'Ya puedes ingresar con tu cuenta.')+
-   link('Iniciar sesión','consulta.html')+link('Panel del Sindicato','sindicato.html');return;
+   link('Iniciar sesión','consulta.html?vista=acceso')+link('Inicio','index.html');return;
  }
  case 'union-new':{
   data.allow_dependents=!!data.allow_dependents;
@@ -1254,6 +1258,7 @@ document.addEventListener('submit',async e=>{
   const result=await api('union/workers/',{method:'POST',body:data});params.set('vista','trabajadores');history.replaceState(null,'','sindicato.html?'+params);await renderUnion();invitationDialog(result.invitation);message('Trabajador registrado. Su invitación queda pendiente de aceptación.');return;
  }
  case 'worker-manage':{
+  if(data.action==='reissue'&&!data.note)delete data.note;
   if(data.action==='edit'){if(!data.name)delete data.name;if(!data.phone)delete data.phone;}
   const result=await api('union/workers/'+data.id+'/',{method:data.action==='edit'?'PATCH':'POST',body:data});
   if(result.invitation){close();await render();invitationDialog(result.invitation);return;}break;
@@ -1346,6 +1351,12 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-op]'
  case 'cart-refresh':await renderCart();break;
  case 'cart-remove':{const items=readCart();items.splice(Number(id),1);saveCart(items);await renderCart();break;}
  case 'purchase-detail':await purchaseDetail(id);break;
+ case 'agreement-worker-invite':{
+  const [agreement,worker]=id.split(':');
+  dialog('Activar cuenta del trabajador',form('agreement-worker-invite',hidden('agreement',agreement)+hidden('id',worker)+
+   note('Entrega el enlace individual al titular verificado por un canal privado.')+
+   check('identity_verified','Confirmo la identidad del titular y la entrega privada del enlace.'),'Generar invitación'));break;
+ }
  case 'representative-review':dialog('Validar pertenencia',form('representative-review',`<input name="id" type="hidden" value="${esc(id)}">`+select('approved','Decisión',[['true','Confirmar pertenencia'],['false','Rechazar']])+input('note','Referencia interna de la verificación')+check('identity_verified','Verifiqué la identidad y la autorización para vincular esta solicitud.')+check('confirmed','Confirmo el rechazo si elegí Rechazar.')));break;
  case 'reload':location.reload();break;
  case 'agenda-unblock':{const [day,slot]=id.split('|');await api('agenda/blocks/',{method:'POST',body:{day,...(slot?{slot}:{}),active:false}});await render();message('Bloqueo liberado.');break;}
@@ -1426,6 +1437,7 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-op]'
   const title={disable:'Desactivar trabajador',reissue:'Reemitir invitación',recovery:'Solicitar recuperación',
    review:'Verificar y vincular',reset:'Preparar recuperación',edit:'Editar datos administrativos'}[action];
   const actionFields=['review','reset'].includes(action)?input('note','Referencia de verificación del titular','text','','required minlength="5" maxlength="240"'):
+   action==='reissue'&&has('change_union')?input('note','Referencia de verificación (obligatoria si existe una ficha previa)','text','','maxlength="240"'):
    action==='edit'?input('name','Nombre registrado','text','','maxlength="180"')+input('phone','Teléfono administrativo','tel','','maxlength="30"'):'';
   dialog(title,form('worker-manage',hidden('id',id)+hidden('action',action)+actionFields,title));break;
  }

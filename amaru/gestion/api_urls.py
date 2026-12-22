@@ -18,6 +18,7 @@ urlpatterns=[path('session-context/', session_context.probe), path('staff-summar
     path('agenda/hours/', agenda.weekly_hours),
     path('organization-qrs/<int:pk>/',organization_qr.management),
     path('organization-qrs/<int:pk>/registrations/',organization_qr.registrations),
+    path('organization-qrs/<int:pk>/registrations/<int:registration_id>/invite/', unions.invite_agreement_worker),
     path('organization-qrs/<int:pk>/registrations/<int:registration_id>/',organization_qr.affiliation_state),
     path('organization-qrs/<int:pk>/<str:purpose>/image/',organization_qr.image),
     path('organization-qr/<str:purpose>/<uuid:token>/',organization_qr.public),

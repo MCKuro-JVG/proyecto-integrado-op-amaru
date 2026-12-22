@@ -21,7 +21,7 @@ from rest_framework.response import Response
 
 from .attention import check_submission_rate
 from .initial_rules import field_label
-from .models import AccessInvitation, Agreement, AgreementRepresentative, Client, ClientRegistration, Union, UnionDocument, UnionMembership
+from .models import AccessInvitation, Agreement, AgreementRepresentative, Client, ClientRegistration, Inquiry, Union, UnionDocument, UnionMembership
 from .session_context import current_context
 from .services import audit
 from .validators import normalize_rut, validate_document
@@ -107,13 +107,13 @@ def existing_user(email):
     return get_user_model().objects.filter(Q(username__iexact=email) | Q(email__iexact=email)).first()
 
 
-def issue_invitation(union, actor, purpose, *, user=None, membership=None):
+def issue_invitation(union, actor, purpose, *, user=None, membership=None, inquiry=None):
     now = timezone.now()
-    scope = AccessInvitation.objects.filter(union=union, purpose=purpose, user=user, membership=membership)
+    scope = AccessInvitation.objects.filter(union=union, purpose=purpose, user=user, membership=membership, inquiry=inquiry)
     scope.filter(used_at__isnull=True, revoked_at__isnull=True).update(revoked_at=now)
     token = secrets.token_urlsafe(32)
     invitation = AccessInvitation.objects.create(union=union, purpose=purpose, user=user, membership=membership,
-                                                  digest=sha256(token.encode()).hexdigest(), created_by=actor,
+                                                  digest=sha256(token.encode()).hexdigest(), created_by=actor, inquiry=inquiry,
                               expires_at=now + timedelta(hours=settings.UNION_INVITE_HOURS))
     audit(actor, 'Invitación individual emitida', invitation)
     return {'url': f'/app/invitacion.html#token={token}', 'expires_at': invitation.expires_at}
@@ -321,7 +321,7 @@ def worker_summary(row):
             'phone': row.phone, 'role': row.role, 'state': row.state, 'accepted_at': row.accepted_at,
             'recovery_requested_at': row.recovery_requested_at, 'created_at': row.created_at,
             'organization': row.union.agreement.display_name, 'origin': row.origin, 'origin_label': row.get_origin_display(),
-            'account_state': 'Activa' if row.client_id and row.client.user_id and row.client.user.is_active else 'Pendiente de activación'}
+            'account_state': account_state(row.client)}
 
 
 class WorkerInput(serializers.Serializer):
@@ -424,8 +424,17 @@ def manage_worker(request, pk):
         row.save(update_fields=['state', 'accepted_at', 'verified_by', 'verification_note', 'changed_at'])
         row.invitations.filter(used_at__isnull=True, revoked_at__isnull=True).update(revoked_at=timezone.now())
     elif action == 'reissue':
-        if row.state == UnionMembership.State.ACTIVE:
+        client = Client.objects.select_for_update().filter(rut=row.rut).first()
+        if row.state == UnionMembership.State.ACTIVE and (not admin or not client or client.user_id):
             raise ValidationError('La afiliación ya está activa.')
+        if client and not client.user_id:
+            if (not admin or not values.get('note') or not client.active
+                    or client.email.strip().lower() != row.email.strip().lower()
+                    or client.agreement_id not in (None, union.agreement_id)):
+                raise ValidationError('Ópticas Amaru debe verificar la ficha previa y su correo antes de emitir la invitación.')
+            row.verified_by, row.verification_note = user, values['note']
+            row.save(update_fields=['verified_by', 'verification_note', 'changed_at'])
+            audit(user, 'Identidad y correo de ficha previa verificados para activar acceso', row)
         if row.state == UnionMembership.State.INACTIVE:
             row.state = UnionMembership.State.PENDING
             row.save(update_fields=['state', 'changed_at'])
@@ -437,7 +446,8 @@ def manage_worker(request, pk):
         row.recovery_requested_at = timezone.now()
         row.save(update_fields=['recovery_requested_at', 'changed_at'])
     elif action == 'review':
-        if not values.get('note') or row.state != UnionMembership.State.PENDING or not row.client_id or not row.accepted_at:
+        if (not values.get('note') or row.state != UnionMembership.State.PENDING or not row.client_id
+                or not row.accepted_at or account_state(row.client) != 'Activa'):
             raise ValidationError('Se requiere la aceptación de la cuenta titular y la referencia de verificación.')
         row.verified_by = user
         row.verification_note = values['note']
@@ -500,6 +510,78 @@ def set_password(user, password):
         user.save()
 
 
+def account_state(client):
+    if client and not client.active:
+        return 'Requiere revisión'
+    if client and client.user_id:
+        return 'Activa' if client.active and safe_personal_user(client.user) and client.user.has_usable_password() else 'Requiere revisión'
+    return 'Pendiente de activación'
+
+
+def new_worker_account(client, email, name, password):
+    from .registration import assign_customer_group
+    if (existing_user(email) or ClientRegistration.objects.filter(Q(rut=client.rut) | Q(email__iexact=email)).exists()
+            or Client.objects.filter(email__iexact=email).exclude(pk=client.pk).exists()):
+        raise ValidationError('Los datos están asociados a otra ficha o cuenta. Solicita revisión de identidad.')
+    user = get_user_model()(username=email, email=email, first_name=name[:150])
+    set_password(user, password)
+    assign_customer_group(user)
+    client.user = user
+    client.save(update_fields=['user', 'updated_at'])
+    audit(user, 'Acceso personal activado mediante invitación individual', client)
+    return user
+
+
+def traditional_access_allowed(actor, agreement):
+    return (actor.has_perms(['gestion.change_agreement', 'gestion.view_inquiry', 'gestion.change_client'])
+            or AgreementRepresentative.objects.filter(user=actor, agreement=agreement, active=True).exists())
+
+
+def verified_traditional_client(row, agreement, issuer):
+    # Solo se activa una ficha ya vinculada por una verificación real; nunca por RUT público.
+    if (agreement.has_managed_union or not agreement.available or row.kind != 'registro'
+            or row.verification_state != 'aprobada'
+            or not row.client_id or (row.agreement_role == 'carga' and not agreement.allow_dependents)):
+        raise ValidationError('Valida primero la identidad y pertenencia del trabajador.')
+    client = Client.objects.select_for_update().get(pk=row.client_id)
+    if (not client.active or client.agreement_id != agreement.pk or not row.registration_rut
+            or client.rut != row.registration_rut or not row.email
+            or client.email.strip().lower() != row.email.strip().lower()
+            or client.union_memberships.filter(state='active').exists()
+            or client.inquiries.filter(agreement=agreement).exclude(verification_state='').order_by('-created_at', '-pk').values_list('pk', flat=True).first() != row.pk
+            or not (issuer.has_perms(['gestion.change_agreement', 'gestion.change_client'])
+                        or (row.verified_at and row.verified_by_id and row.verified_by.has_perm('gestion.change_client')))):
+        raise ValidationError('La ficha requiere revisión de identidad y correo por Ópticas Amaru.')
+    if client.user_id:
+        raise ValidationError('El trabajador ya tiene una cuenta asociada. Usa su acceso o recuperación existente.')
+    return client
+
+
+@api_view(['POST'])
+@transaction.atomic
+def invite_agreement_worker(request, pk, registration_id):
+    agreement = get_object_or_404(Agreement.objects.select_for_update(), pk=pk)
+    if not traditional_access_allowed(request.user, agreement):
+        raise PermissionDenied()
+    row = get_object_or_404(Inquiry.objects.select_for_update(), pk=registration_id, agreement=agreement, kind='registro')
+    if request.data.get('identity_verified') is not True:
+        raise ValidationError('Confirma la identidad del titular y que entregarás el enlace de forma privada.')
+    client = verified_traditional_client(row, agreement, request.user)
+    audit(request.user, 'Identidad y entrega privada de invitación de convenio confirmadas', client)
+    return private({'invitation': issue_invitation(None, request.user, AccessInvitation.Purpose.AGREEMENT, inquiry=row)})
+
+
+def accept_agreement_worker(request, agreement, invitation, values):
+    if request.user.is_authenticated:
+        raise PermissionDenied('Cierra la sesión para activar tu nueva cuenta personal.')
+    row = get_object_or_404(Inquiry.objects.select_for_update(), pk=invitation.inquiry_id, agreement=agreement)
+    if not traditional_access_allowed(invitation.created_by, agreement):
+        raise PermissionDenied('Solicita una invitación vigente a Ópticas Amaru.')
+    client = verified_traditional_client(row, agreement, invitation.created_by)
+    new_worker_account(client, row.email.strip().lower(), client.name, values.get('password', ''))
+    return 'activated'
+
+
 @api_view(['POST'])
 @permission_classes([permissions.AllowAny])
 @csrf_protect
@@ -514,14 +596,20 @@ def claim(request):
             ref = AccessInvitation.objects.filter(digest=digest).first()
             if ref is None:
                 raise ValidationError('La invitación no está vigente.')
-            union = Union.objects.select_for_update().get(pk=ref.union_id)
+            if ref.purpose == AccessInvitation.Purpose.AGREEMENT:
+                agreement = Agreement.objects.select_for_update().get(pk=ref.inquiry.agreement_id)
+                union = None
+            else:
+                union = Union.objects.select_for_update().get(pk=ref.union_id)
             invitation = AccessInvitation.objects.select_for_update().get(pk=ref.pk)
             now = timezone.now()
             if invitation.used_at or invitation.revoked_at or invitation.expires_at <= now:
                 raise ValidationError('La invitación no está vigente.')
             if not values['accepted']:
                 raise ValidationError('Confirma la aceptación de la invitación.')
-            if invitation.purpose == AccessInvitation.Purpose.WORKER:
+            if invitation.purpose == AccessInvitation.Purpose.AGREEMENT:
+                outcome = accept_agreement_worker(request, agreement, invitation, values)
+            elif invitation.purpose == AccessInvitation.Purpose.WORKER:
                 outcome = accept_worker(request, union, invitation, values, now)
             else:
                 account = get_user_model().objects.select_for_update().get(pk=invitation.user_id)
@@ -547,24 +635,39 @@ def accept_worker(request, union, invitation, values, now):
     if not agreement_open(union):
         raise PermissionDenied('El sindicato no está habilitado o su convenio no está vigente.')
     row = get_object_or_404(UnionMembership.objects.select_for_update(), pk=invitation.membership_id, union=union)
-    if row.state != UnionMembership.State.PENDING or (row.role == 'carga' and not union.agreement.allow_dependents):
+    if row.state not in (UnionMembership.State.PENDING, UnionMembership.State.ACTIVE) or (row.role == 'carga' and not union.agreement.allow_dependents):
         raise PermissionDenied()
     client = Client.objects.select_for_update().filter(rut=row.rut).first()
+    if client and not client.user_id:
+        # Una ficha clínica/comercial anterior solo se habilita tras verificación administrativa.
+        if (request.user.is_authenticated or not client.active
+                or client.email.strip().lower() != row.email.strip().lower()
+                or client.agreement_id not in (None, union.agreement_id)
+                or not invitation.created_by.has_perm(ADMIN_PERMISSION)
+                or row.verified_by_id != invitation.created_by_id or not row.verification_note
+                or client.union_memberships.filter(state='active').exclude(pk=row.pk).exists()):
+            raise PermissionDenied('Solicita la verificación de tu ficha previa a Ópticas Amaru.')
+        new_worker_account(client, row.email.strip().lower(), client.name, values.get('password', ''))
+        row.client, row.accepted_at = client, now
+        activate_membership(row)
+        return 'activated'
     if client:
-        if (not client.active or not request.user.is_authenticated or client.user_id != request.user.pk
+        if (row.state != UnionMembership.State.PENDING or not client.active or not request.user.is_authenticated or client.user_id != request.user.pk
                 or not safe_personal_user(request.user)):
             raise PermissionDenied('Si ya tienes ficha, ingresa con tu cuenta personal antes de aceptar. Si aún no tienes acceso, solicita la verificación de tu ficha.')
         row.client = client
         row.accepted_at = now
         row.save(update_fields=['client', 'accepted_at', 'changed_at'])
         return 'review'
-    if request.user.is_authenticated:
+    if row.state != UnionMembership.State.PENDING or request.user.is_authenticated:
         raise PermissionDenied('Cierra la sesión para crear el acceso de un titular nuevo.')
-    if existing_user(row.email) or ClientRegistration.objects.filter(Q(rut=row.rut) | Q(email=row.email)).exists():
+    if (existing_user(row.email) or ClientRegistration.objects.filter(Q(rut=row.rut) | Q(email__iexact=row.email)).exists()
+            or Client.objects.filter(email__iexact=row.email).exists()):
         raise ValidationError('La invitación requiere una revisión de identidad por Ópticas Amaru.')
     account = get_user_model()(username=row.email, email=row.email, first_name=row.name[:150])
     set_password(account, values.get('password', ''))
-    account.groups.add(Group.objects.get_or_create(name='Cliente')[0])
+    from .registration import assign_customer_group
+    assign_customer_group(account)
     row.client = Client.objects.create(rut=row.rut, name=row.name, email=row.email, phone=row.phone,
                                        category='convenio' if row.origin == 'qr_worker' else 'particular',
                                        agreement=union.agreement if row.origin == 'qr_worker' else None, user=account)
@@ -610,6 +713,6 @@ def review_queue(request):
     admin_only(request.user)
     rows = UnionMembership.objects.filter(
         Q(state=UnionMembership.State.PENDING, accepted_at__isnull=False) |
-        Q(state=UnionMembership.State.PENDING, origin='qr_worker') | Q(recovery_requested_at__isnull=False)
+        Q(state=UnionMembership.State.PENDING) | Q(state=UnionMembership.State.ACTIVE, client__user__isnull=True) | Q(recovery_requested_at__isnull=False)
     ).select_related('union__agreement','client__user').order_by('-changed_at')[:200]
     return private([{**worker_summary(row), 'organization': row.union.agreement.display_name} for row in rows])

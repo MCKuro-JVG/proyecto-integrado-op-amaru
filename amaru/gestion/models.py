@@ -635,11 +635,13 @@ class AccessInvitation(models.Model):
         REPRESENTATIVE = 'representative', 'Representante'
         WORKER = 'worker', 'Trabajador'
         RECOVERY = 'recovery', 'Recuperación'
+        AGREEMENT = 'agreement_worker', 'Trabajador por convenio'
 
     purpose = models.CharField('finalidad', max_length=16, choices=Purpose)
-    union = models.ForeignKey(Union, verbose_name='sindicato', on_delete=models.PROTECT, related_name='invitations')
+    union = models.ForeignKey(Union, verbose_name='sindicato', on_delete=models.PROTECT, related_name='invitations', null=True)
     user = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name='cuenta de usuario', on_delete=models.PROTECT, null=True, related_name='+')
     membership = models.ForeignKey(UnionMembership, verbose_name='afiliación', on_delete=models.PROTECT, null=True, related_name='invitations')
+    inquiry = models.ForeignKey(Inquiry, verbose_name='registro por convenio', on_delete=models.PROTECT, null=True, related_name='access_invitations')
     digest = models.CharField('huella de integridad', max_length=64, unique=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name='creado por', on_delete=models.PROTECT, related_name='+')
     created_at = models.DateTimeField('fecha de creación', auto_now_add=True)
@@ -652,9 +654,12 @@ class AccessInvitation(models.Model):
         verbose_name_plural = 'invitaciones de acceso'
         indexes = [models.Index(fields=['union', 'purpose'], name='union_invite_purpose')]
         constraints = [models.CheckConstraint(
-            condition=(models.Q(purpose='representative', user__isnull=False, membership__isnull=True)
-                       | models.Q(purpose='worker', user__isnull=True, membership__isnull=False)
-                       | models.Q(purpose='recovery', user__isnull=False, membership__isnull=False)),
+            condition=(models.Q(union__isnull=False, inquiry__isnull=True) & (
+                           models.Q(purpose='representative', user__isnull=False, membership__isnull=True)
+                           | models.Q(purpose='worker', user__isnull=True, membership__isnull=False)
+                           | models.Q(purpose='recovery', user__isnull=False, membership__isnull=False))
+                       | models.Q(purpose='agreement_worker', union__isnull=True, inquiry__isnull=False,
+                                  user__isnull=True, membership__isnull=True)),
             name='union_invite_target',
         )]
 
