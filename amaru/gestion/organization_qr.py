@@ -27,7 +27,7 @@ from .initial_rules import field_label
 from .models import Agreement, AgreementRepresentative, Client, Inquiry, Union, UnionMembership
 from .registration import PRIVACY_VERSION, RegistrationInput
 from .services import audit, receive_inquiry
-from .unions import private, safe_personal_user, worker_summary
+from .unions import account_state, private, safe_personal_user, worker_summary, traditional_access_allowed
 from .validators import normalize_rut
 
 PURPOSES = {'worker': 'Registro de trabajador asociado', 'inquiry': 'Consulta de convenio'}
@@ -256,7 +256,7 @@ def register_manual_worker(request):
         'contact_authorized': True, 'idempotency_key': data['idempotency_key']}, request.user,
         submitted_code=code.strip().lower())
     return private({'reference': row.token, 'public_reference': row.public_reference, 'created': created,
-                    'detail': 'Tu afiliación quedó pendiente de validación.'}, 201 if created else 200)
+                    'detail': 'Tu afiliación quedó pendiente de validación. Tras verificarla, la óptica o tu organización te entregará una invitación privada para activar tu cuenta.'}, 201 if created else 200)
 
 
 def register_worker(request, agreement, token):
@@ -361,8 +361,9 @@ def registrations(request, pk):
         selected = [{'id': row.pk, 'name': field_label(row, 'name', row.name), 'rut': row.registration_rut, 'email': field_label(row, 'email', row.email), 'phone': row.phone,
             'role': row.agreement_role, 'state': row.verification_state, 'created_at': row.created_at,
             'origin': row.origin, 'origin_label': row.get_origin_display(),
-            'account_state': 'Activa' if row.client and row.client.active and row.client.user and row.client.user.is_active
-                             else 'Sin acceso activo',
+            'account_state': account_state(row.client),
+            'can_invite': (row.verification_state == 'aprobada' and bool(row.client_id) and not row.client.user_id
+                           and agreement.available and traditional_access_allowed(request.user, agreement)),
             'client': row.client_id if request.user.has_perm('gestion.view_client') else None} for row in page]
     response = pagination.get_paginated_response(selected)
     response.data['counts'] = counts
